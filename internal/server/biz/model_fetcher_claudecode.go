@@ -71,12 +71,21 @@ func (f *ModelFetcher) claudeCodeCatalog(ctx context.Context, input FetchModelsI
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	client := f.httpClient
-	if input.Proxy != nil {
-		client = client.WithProxy(input.Proxy)
-	} else if saved != nil {
-		if proxy := f.channelService.ResolveChannelProxy(saved); proxy != nil {
-			client = client.WithProxy(proxy)
+	// A saved channel's effective proxy on this instance wins over the form
+	// proxy: the form only carries a masked blank password and must not discard
+	// the stored secret or a disabled override.
+	if saved != nil {
+		proxy, err := f.channelService.ResolveChannelProxyByID(ctx, saved.ID)
+		if err != nil {
+			proxy = f.channelService.ResolveChannelProxy(saved)
 		}
+		if proxy != nil {
+			client = client.WithProxy(proxy)
+		} else if input.Proxy != nil {
+			client = client.WithProxy(input.Proxy)
+		}
+	} else if input.Proxy != nil {
+		client = client.WithProxy(input.Proxy)
 	}
 	client = client.WithRejectRedirects()
 	var creds *oauth.OAuthCredentials

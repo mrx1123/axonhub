@@ -15,6 +15,7 @@ import (
 
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/pkg/xcache"
+	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/oauth"
 	"github.com/looplj/axonhub/llm/transformer/openai/codex"
@@ -23,13 +24,15 @@ import (
 type CodexHandlersParams struct {
 	fx.In
 
-	CacheConfig xcache.Config
-	HttpClient  *httpclient.HttpClient
+	CacheConfig    xcache.Config
+	HttpClient     *httpclient.HttpClient
+	ChannelService *biz.ChannelService `optional:"true"`
 }
 
 type CodexHandlers struct {
 	stateCache      xcache.Cache[codexOAuthState]
 	httpClient      *httpclient.HttpClient
+	channelService  *biz.ChannelService
 	exchangeLocksMu sync.Mutex
 	exchangeLocks   map[string]*codexExchangeLock
 }
@@ -41,9 +44,10 @@ type codexExchangeLock struct {
 
 func NewCodexHandlers(params CodexHandlersParams) *CodexHandlers {
 	return &CodexHandlers{
-		stateCache:    xcache.NewFromConfig[codexOAuthState](params.CacheConfig),
-		httpClient:    params.HttpClient,
-		exchangeLocks: make(map[string]*codexExchangeLock),
+		stateCache:     xcache.NewFromConfig[codexOAuthState](params.CacheConfig),
+		httpClient:     params.HttpClient,
+		channelService: params.ChannelService,
+		exchangeLocks:  make(map[string]*codexExchangeLock),
 	}
 }
 
@@ -145,6 +149,7 @@ func (h *CodexHandlers) StartOAuth(c *gin.Context) {
 type ExchangeCodexOAuthRequest struct {
 	SessionID   string                  `json:"session_id" binding:"required"`
 	CallbackURL string                  `json:"callback_url" binding:"required"`
+	ChannelID   string                  `json:"channel_id,omitempty"`
 	Proxy       *httpclient.ProxyConfig `json:"proxy,omitempty"`
 }
 
@@ -251,10 +256,12 @@ func (h *CodexHandlers) Exchange(c *gin.Context) {
 		return
 	}
 
-	// Create HTTP client with proxy if provided
-	httpClient := h.httpClient
-	if req.Proxy != nil && req.Proxy.Type == httpclient.ProxyTypeURL && req.Proxy.URL != "" {
-		httpClient = h.httpClient.WithProxy(req.Proxy)
+	// Existing channels resolve this instance's stored proxy (including masked
+	// passwords and disabled overrides); new channels use the form proxy.
+	httpClient, err := withOAuthProxy(ctx, h.httpClient, h.channelService, req.ChannelID, req.Proxy)
+	if err != nil {
+		JSONError(c, http.StatusBadRequest, err)
+		return
 	}
 
 	tokenProvider := codex.NewTokenProvider(codex.TokenProviderParams{

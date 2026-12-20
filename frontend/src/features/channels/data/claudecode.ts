@@ -14,6 +14,7 @@ export async function claudecodeOAuthExchange(
   input: {
     session_id: string
     callback_url: string
+    channel_id?: string
     proxy?: ProxyConfig
   },
   headers?: Record<string, string>

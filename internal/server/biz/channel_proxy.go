@@ -118,6 +118,50 @@ func (svc *ChannelService) ResolveChannelProxy(ch *ent.Channel) *httpclient.Prox
 	return svc.snapshotChannelProxyLookup(ch.ID, settings)
 }
 
+// ResolveChannelProxyByID resolves the effective proxy for a persisted channel on
+// this instance directly from storage: this instance's override row wins, then
+// the channel's shared proxy, then nil (environment). It is used by interactive
+// OAuth/model-catalog REST calls that must honor the stored password and a
+// disabled override even before the async channel cache refresh catches up.
+func (svc *ChannelService) ResolveChannelProxyByID(ctx context.Context, channelID int) (*httpclient.ProxyConfig, error) {
+	client := svc.entFromContext(ctx)
+	if svc.instanceConfig.ID != "" {
+		row, err := client.InstanceChannelProxy.Query().
+			Where(
+				instancechannelproxy.InstanceIDEQ(svc.instanceConfig.ID),
+				instancechannelproxy.ChannelIDEQ(channelID),
+			).
+			Only(ctx)
+		if err == nil {
+			proxy := normalizeProxyConfig(row.Proxy)
+			if err := validateProxyConfig(proxy); err != nil {
+				return nil, fmt.Errorf("invalid instance channel proxy for channel %d: %w", channelID, err)
+			}
+
+			return proxy, nil
+		}
+		if !ent.IsNotFound(err) {
+			return nil, fmt.Errorf("failed to load instance channel proxy: %w", err)
+		}
+	}
+
+	ch, err := authz.RunAsHost(ctx, client, "resolve channel proxy", func(hostCtx context.Context) (*ent.Channel, error) {
+		return client.Channel.Get(hostCtx, channelID)
+	})
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, fmt.Errorf("channel %d not found", channelID)
+		}
+
+		return nil, fmt.Errorf("failed to load channel %d: %w", channelID, err)
+	}
+	if ch.Settings != nil {
+		return ch.Settings.Proxy, nil
+	}
+
+	return nil, nil
+}
+
 // GetInstanceInfo returns the instance identity and display name.
 func (svc *ChannelService) GetInstanceInfo() InstanceInfo {
 	return InstanceInfo{

@@ -693,6 +693,10 @@
   "channels.dialogs.proxy.instance.testSavedHint": "Testing uses the saved configuration; save changes first.",
   "channels.dialogs.proxy.instance.createHint": "The proxy is saved only for this instance ({{id}}) and does not affect other instances.",
   "channels.dialogs.proxy.instance.saveFailedCreate": "Channel created, but saving this instance's proxy failed. Retry from the channel proxy settings.",
+  "channels.dialogs.proxy.instance.infoLoading": "Loading the current instance; instance proxy can be saved once it is ready.",
+  "channels.dialogs.proxy.instance.infoError": "Could not load the current instance. No proxy was saved or changed; please retry.",
+  "channels.dialogs.proxy.instance.retry": "Retry",
+  "channels.dialogs.proxy.instance.oauthSavedHint": "When editing an existing channel, OAuth exchange and xAI SSO use the proxy saved for this channel on this instance (including its stored password and disabled override). Save proxy changes first.",
 
   "channels.dialogs.transformOptions.action": "Transform Options",
   "channels.dialogs.transformOptions.title": "Transform Options",

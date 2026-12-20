@@ -74,9 +74,17 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
   const testChannel = useTestChannel();
   const saveInstanceProxy = useSaveInstanceChannelProxy();
   const deleteInstanceProxy = useDeleteInstanceChannelProxy();
-  const { data: instanceInfo, isLoading: instanceInfoLoading } = useInstanceInfo(open);
+  const {
+    data: instanceInfo,
+    isLoading: instanceInfoIsLoading,
+    isFetching: instanceInfoFetching,
+    isError: instanceInfoError,
+    refetch: refetchInstanceInfo,
+  } = useInstanceInfo(open);
+  const instanceInfoLoading = instanceInfoIsLoading || instanceInfoFetching;
   const instanceId = instanceInfo?.instanceId || '';
   const instanceScoped = instanceId !== '';
+  const instanceInfoReady = Boolean(instanceInfo) && !instanceInfoLoading && !instanceInfoError;
   const {
     data: instanceProxy,
     isLoading: instanceProxyLoading,
@@ -108,7 +116,7 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
       setTestResult(null);
       return;
     }
-    if (instanceInfoLoading || (instanceScoped && (instanceProxyLoading || !instanceProxyFetched))) {
+    if (instanceInfoLoading || instanceInfoError || (instanceScoped && (instanceProxyLoading || !instanceProxyFetched))) {
       return;
     }
     const key = [currentRow.id, instanceId, instanceScoped ? (instanceProxy ? `v${instanceProxy.version}` : 'inherit') : 'shared'].join(
@@ -140,7 +148,7 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
   ]);
 
   const selectedProxyType = form.watch('type');
-  const loading = instanceInfoLoading || (instanceScoped && instanceProxyLoading);
+  const loading = instanceInfoLoading || instanceInfoError || (instanceScoped && instanceProxyLoading);
   const saving = saveInstanceProxy.isPending || updateChannel.isPending;
 
   const handlePresetSelect = (presetUrl: string) => {
@@ -166,6 +174,12 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
   };
 
   const onSubmit = async (values: ProxyConfig) => {
+    // Never silently fall back to the shared channel row when the instance
+    // identity could not be resolved (loading or failed).
+    if (!instanceInfoReady) {
+      toast.error(t('channels.dialogs.proxy.instance.infoError'));
+      return;
+    }
     const proxyConfig = buildProxyConfigInput(values);
     try {
       if (instanceScoped) {
@@ -221,6 +235,10 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
   };
 
   const handleTest = async () => {
+    if (!instanceInfoReady) {
+      toast.error(t('channels.dialogs.proxy.instance.infoError'));
+      return;
+    }
     setIsTesting(true);
     setTestResult(null);
 
@@ -280,6 +298,19 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
               <CardDescription>{t('channels.dialogs.proxy.config.description')}</CardDescription>
             </CardHeader>
             <CardContent>
+              {instanceInfoError && !instanceInfoLoading && (
+                <div className='border-destructive/40 bg-destructive/5 text-destructive mb-4 flex flex-wrap items-center gap-2 rounded-md border p-3 text-xs'>
+                  <span>{t('channels.dialogs.proxy.instance.infoError')}</span>
+                  <Button type='button' variant='outline' size='sm' onClick={() => refetchInstanceInfo()}>
+                    {t('channels.dialogs.proxy.instance.retry')}
+                  </Button>
+                </div>
+              )}
+              {instanceInfoLoading && (
+                <div className='bg-muted/40 mb-4 rounded-md border p-3 text-xs'>
+                  {t('channels.dialogs.proxy.instance.infoLoading')}
+                </div>
+              )}
               {instanceScoped && (
                 <div className='bg-muted/40 mb-4 space-y-1 rounded-md border p-3 text-xs'>
                   <p className='font-medium'>{t('channels.dialogs.proxy.instance.scopedHint', { id: instanceId })}</p>
@@ -452,7 +483,7 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
                 {t('channels.dialogs.proxy.instance.restore')}
               </Button>
             )}
-            {instanceScoped && <span className='text-muted-foreground text-xs'>{t('channels.dialogs.proxy.instance.testSavedHint')}</span>}
+            <span className='text-muted-foreground text-xs'>{t('channels.dialogs.proxy.instance.testSavedHint')}</span>
           </div>
           <div className='flex gap-2'>
             <Button type='button' variant='outline' onClick={() => onOpenChange(false)}>

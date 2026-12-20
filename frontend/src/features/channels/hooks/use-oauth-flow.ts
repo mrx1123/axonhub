@@ -18,6 +18,7 @@ export interface OAuthStartResult {
 export interface OAuthExchangeInput {
   session_id: string;
   callback_url: string;
+  channel_id?: string;
   proxy?: ProxyConfig;
 }
 
@@ -35,6 +36,12 @@ export interface OAuthFlowOptions {
    * Function to call the OAuth exchange endpoint
    */
   exchangeFn: (input: OAuthExchangeInput, headers?: Record<string, string>) => Promise<OAuthExchangeResult>;
+
+  /**
+   * Optional persisted channel id. When present the backend resolves this
+   * instance's stored proxy (including masked passwords and disabled overrides).
+   */
+  channelID?: string;
 
   /**
    * Optional proxy configuration for exchange token request
@@ -81,7 +88,7 @@ export interface OAuthFlowActions {
  * ```
  */
 export function useOAuthFlow(options: OAuthFlowOptions): OAuthFlowState & OAuthFlowActions {
-  const { startFn, exchangeFn, proxyConfig, onSuccess } = options;
+  const { startFn, exchangeFn, channelID, proxyConfig, onSuccess } = options;
   const { t } = useTranslation();
 
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -121,13 +128,23 @@ export function useOAuthFlow(options: OAuthFlowOptions): OAuthFlowState & OAuthF
         callback_url: callbackUrl.trim(),
       };
 
-      // Add proxy config if provided and type is not disabled/environment
-      if (proxyConfig && proxyConfig.type === ProxyType.URL) {
+      if (channelID) {
+        exchangeInput.channel_id = channelID;
+      }
+
+      // Forward every proxy type: disabled/environment must be explicit so the
+      // backend does not silently fall back to the environment proxy. The
+      // backend resolves stored passwords/overrides when channel_id is present.
+      if (proxyConfig) {
         exchangeInput.proxy = {
           type: proxyConfig.type,
-          url: proxyConfig.url,
-          ...(proxyConfig.username && { username: proxyConfig.username }),
-          ...(proxyConfig.password && { password: proxyConfig.password }),
+          ...(proxyConfig.type === ProxyType.URL
+            ? {
+                url: proxyConfig.url,
+                ...(proxyConfig.username && { username: proxyConfig.username }),
+                ...(proxyConfig.password && { password: proxyConfig.password }),
+              }
+            : {}),
         };
       }
 
@@ -143,7 +160,7 @@ export function useOAuthFlow(options: OAuthFlowOptions): OAuthFlowState & OAuthF
     } finally {
       setIsExchanging(false);
     }
-  }, [sessionId, callbackUrl, exchangeFn, onSuccess, t, proxyConfig]);
+  }, [sessionId, callbackUrl, exchangeFn, channelID, onSuccess, t, proxyConfig]);
 
   const reset = useCallback(() => {
     setSessionId(null);

@@ -14,6 +14,7 @@ import (
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/pkg/xcache"
+	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/oauth"
 	"github.com/looplj/axonhub/llm/transformer/xai/subscription"
@@ -22,13 +23,15 @@ import (
 type XAIHandlersParams struct {
 	fx.In
 
-	CacheConfig xcache.Config
-	HttpClient  *httpclient.HttpClient
+	CacheConfig    xcache.Config
+	HttpClient     *httpclient.HttpClient
+	ChannelService *biz.ChannelService `optional:"true"`
 }
 
 type XAIHandlers struct {
-	stateCache xcache.Cache[xaiOAuthState]
-	httpClient *httpclient.HttpClient
+	stateCache     xcache.Cache[xaiOAuthState]
+	httpClient     *httpclient.HttpClient
+	channelService *biz.ChannelService
 }
 
 type xaiOAuthState struct {
@@ -44,6 +47,7 @@ type StartXAIOAuthResponse struct {
 type ExchangeXAIOAuthRequest struct {
 	SessionID   string                  `json:"session_id" binding:"required"`
 	CallbackURL string                  `json:"callback_url" binding:"required"`
+	ChannelID   string                  `json:"channel_id,omitempty"`
 	Proxy       *httpclient.ProxyConfig `json:"proxy,omitempty"`
 }
 
@@ -52,8 +56,9 @@ type ExchangeXAIOAuthResponse struct {
 }
 
 type DecodeXAISSORequest struct {
-	SSOToken string                  `json:"sso_token" binding:"required"`
-	Proxy    *httpclient.ProxyConfig `json:"proxy,omitempty"`
+	SSOToken  string                  `json:"sso_token" binding:"required"`
+	ChannelID string                  `json:"channel_id,omitempty"`
+	Proxy     *httpclient.ProxyConfig `json:"proxy,omitempty"`
 }
 
 type DecodeXAISSOResponse struct {
@@ -62,8 +67,9 @@ type DecodeXAISSOResponse struct {
 
 func NewXAIHandlers(params XAIHandlersParams) *XAIHandlers {
 	return &XAIHandlers{
-		stateCache: xcache.NewFromConfig[xaiOAuthState](params.CacheConfig),
-		httpClient: params.HttpClient,
+		stateCache:     xcache.NewFromConfig[xaiOAuthState](params.CacheConfig),
+		httpClient:     params.HttpClient,
+		channelService: params.ChannelService,
 	}
 }
 
@@ -153,13 +159,13 @@ func (handler *XAIHandlers) Exchange(c *gin.Context) {
 		JSONError(c, http.StatusBadRequest, errors.New("oauth state mismatch"))
 		return
 	}
+	client, err := withOAuthProxy(ctx, handler.httpClient, handler.channelService, request.ChannelID, request.Proxy)
+	if err != nil {
+		JSONError(c, http.StatusBadRequest, err)
+		return
+	}
 	if err := handler.stateCache.Delete(ctx, xaiOAuthCacheKey(request.SessionID)); err != nil {
 		log.Warn(ctx, "failed to delete used xAI oauth state", log.String("session_id", request.SessionID), log.Cause(err))
-	}
-
-	client := handler.httpClient
-	if request.Proxy != nil && request.Proxy.Type == httpclient.ProxyTypeURL && request.Proxy.URL != "" {
-		client = client.WithProxy(request.Proxy)
 	}
 	credentials, err := subscription.NewTokenProvider(subscription.TokenProviderParams{HTTPClient: client}).Exchange(ctx, oauth.ExchangeParams{
 		Code: code, CodeVerifier: state.CodeVerifier, ClientID: subscription.ClientID, RedirectURI: subscription.RedirectURI,
@@ -185,9 +191,10 @@ func (handler *XAIHandlers) DecodeSSO(c *gin.Context) {
 		return
 	}
 
-	client := handler.httpClient
-	if request.Proxy != nil && request.Proxy.Type == httpclient.ProxyTypeURL && request.Proxy.URL != "" {
-		client = client.WithProxy(request.Proxy)
+	client, err := withOAuthProxy(ctx, handler.httpClient, handler.channelService, request.ChannelID, request.Proxy)
+	if err != nil {
+		JSONError(c, http.StatusBadRequest, err)
+		return
 	}
 	credentials, err := subscription.ConvertSSOToBuild(ctx, request.SSOToken, subscription.SSODeviceOptions{HTTPClient: client.GetNativeClient()})
 	if err != nil {

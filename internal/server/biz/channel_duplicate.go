@@ -8,6 +8,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/ent/channelmodelprice"
+	"github.com/looplj/axonhub/internal/ent/instancechannelproxy"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/pkg/xerrors"
 )
@@ -60,6 +61,32 @@ func (svc *ChannelService) DuplicateChannel(ctx context.Context, sourceID int, i
 		ch, err := svc.createChannel(ctx, input)
 		if err != nil {
 			return err
+		}
+
+		// Duplicating a channel on this instance also duplicates this instance's
+		// proxy override (including its stored password). The shared channel row
+		// remains untouched; other instances' overrides are never copied.
+		if svc.instanceConfig.ID != "" {
+			sourceOverride, err := db.InstanceChannelProxy.Query().
+				Where(
+					instancechannelproxy.InstanceIDEQ(svc.instanceConfig.ID),
+					instancechannelproxy.ChannelIDEQ(sourceID),
+				).
+				Only(ctx)
+			if err != nil && !ent.IsNotFound(err) {
+				return fmt.Errorf("failed to load source instance channel proxy: %w", err)
+			}
+			if sourceOverride != nil && sourceOverride.Proxy != nil {
+				if _, err := db.InstanceChannelProxy.Create().
+					SetInstanceID(svc.instanceConfig.ID).
+					SetChannelID(ch.ID).
+					SetProxy(normalizeProxyConfig(sourceOverride.Proxy)).
+					SetVersion(1).
+					SetUpdatedBy(currentOperator(ctx)).
+					Save(ctx); err != nil {
+					return fmt.Errorf("failed to copy instance channel proxy: %w", err)
+				}
+			}
 		}
 
 		prices, err := db.ChannelModelPrice.Query().

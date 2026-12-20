@@ -14,6 +14,7 @@ export async function xaiOAuthExchange(
   input: {
     readonly session_id: string;
     readonly callback_url: string;
+    readonly channel_id?: string;
     readonly proxy?: ProxyConfig;
   },
   headers?: Record<string, string>
@@ -29,6 +30,7 @@ export async function xaiOAuthExchange(
 export async function xaiDecodeSSO(
   input: {
     readonly sso_token: string;
+    readonly channel_id?: string;
     readonly proxy?: ProxyConfig;
   },
   headers?: Record<string, string>

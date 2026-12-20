@@ -16,6 +16,7 @@ import (
 
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/pkg/xcache"
+	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/oauth"
 	"github.com/looplj/axonhub/llm/transformer/anthropic/claudecode"
@@ -24,19 +25,22 @@ import (
 type ClaudeCodeHandlersParams struct {
 	fx.In
 
-	CacheConfig xcache.Config
-	HttpClient  *httpclient.HttpClient
+	CacheConfig    xcache.Config
+	HttpClient     *httpclient.HttpClient
+	ChannelService *biz.ChannelService `optional:"true"`
 }
 
 type ClaudeCodeHandlers struct {
-	stateCache xcache.Cache[claudeCodeOAuthState]
-	httpClient *httpclient.HttpClient
+	stateCache     xcache.Cache[claudeCodeOAuthState]
+	httpClient     *httpclient.HttpClient
+	channelService *biz.ChannelService
 }
 
 func NewClaudeCodeHandlers(params ClaudeCodeHandlersParams) *ClaudeCodeHandlers {
 	return &ClaudeCodeHandlers{
-		stateCache: xcache.NewFromConfig[claudeCodeOAuthState](params.CacheConfig),
-		httpClient: params.HttpClient,
+		stateCache:     xcache.NewFromConfig[claudeCodeOAuthState](params.CacheConfig),
+		httpClient:     params.HttpClient,
+		channelService: params.ChannelService,
 	}
 }
 
@@ -127,6 +131,7 @@ func (h *ClaudeCodeHandlers) StartOAuth(c *gin.Context) {
 type ExchangeClaudeCodeOAuthRequest struct {
 	SessionID   string                  `json:"session_id" binding:"required"`
 	CallbackURL string                  `json:"callback_url" binding:"required"`
+	ChannelID   string                  `json:"channel_id,omitempty"`
 	Proxy       *httpclient.ProxyConfig `json:"proxy,omitempty"`
 }
 
@@ -202,10 +207,12 @@ func (h *ClaudeCodeHandlers) Exchange(c *gin.Context) {
 		return
 	}
 
-	// Create HTTP client with proxy if provided
-	httpClient := h.httpClient
-	if req.Proxy != nil && req.Proxy.Type == httpclient.ProxyTypeURL && req.Proxy.URL != "" {
-		httpClient = h.httpClient.WithProxy(req.Proxy)
+	// Existing channels resolve this instance's stored proxy; new channels use
+	// the optional form proxy.
+	httpClient, err := withOAuthProxy(ctx, h.httpClient, h.channelService, req.ChannelID, req.Proxy)
+	if err != nil {
+		JSONError(c, http.StatusBadRequest, err)
+		return
 	}
 
 	tokenProvider := claudecode.NewTokenProvider(oauth.TokenProviderParams{

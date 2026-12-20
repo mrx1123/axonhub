@@ -18,6 +18,7 @@ import (
 
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/pkg/xcache"
+	"github.com/looplj/axonhub/internal/server/biz"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/oauth"
 	"github.com/looplj/axonhub/llm/transformer/antigravity"
@@ -26,19 +27,22 @@ import (
 type AntigravityHandlersParams struct {
 	fx.In
 
-	CacheConfig xcache.Config
-	HttpClient  *httpclient.HttpClient
+	CacheConfig    xcache.Config
+	HttpClient     *httpclient.HttpClient
+	ChannelService *biz.ChannelService `optional:"true"`
 }
 
 type AntigravityHandlers struct {
-	stateCache xcache.Cache[antigravityOAuthState]
-	httpClient *httpclient.HttpClient
+	stateCache     xcache.Cache[antigravityOAuthState]
+	httpClient     *httpclient.HttpClient
+	channelService *biz.ChannelService
 }
 
 func NewAntigravityHandlers(params AntigravityHandlersParams) *AntigravityHandlers {
 	return &AntigravityHandlers{
-		stateCache: xcache.NewFromConfig[antigravityOAuthState](params.CacheConfig),
-		httpClient: params.HttpClient,
+		stateCache:     xcache.NewFromConfig[antigravityOAuthState](params.CacheConfig),
+		httpClient:     params.HttpClient,
+		channelService: params.ChannelService,
 	}
 }
 
@@ -140,6 +144,7 @@ func (h *AntigravityHandlers) StartOAuth(c *gin.Context) {
 type ExchangeAntigravityOAuthRequest struct {
 	SessionID   string                  `json:"session_id" binding:"required"`
 	CallbackURL string                  `json:"callback_url" binding:"required"`
+	ChannelID   string                  `json:"channel_id,omitempty"`
 	Proxy       *httpclient.ProxyConfig `json:"proxy,omitempty"`
 }
 
@@ -208,10 +213,10 @@ func (h *AntigravityHandlers) Exchange(c *gin.Context) {
 		log.Warn(ctx, "failed to delete used oauth state from cache", log.String("session_id", req.SessionID), log.Cause(err))
 	}
 
-	// Create HTTP client with proxy if provided
-	httpClient := h.httpClient
-	if req.Proxy != nil && req.Proxy.Type == httpclient.ProxyTypeURL && req.Proxy.URL != "" {
-		httpClient = h.httpClient.WithProxy(req.Proxy)
+	httpClient, err := withOAuthProxy(ctx, h.httpClient, h.channelService, req.ChannelID, req.Proxy)
+	if err != nil {
+		JSONError(c, http.StatusBadRequest, err)
+		return
 	}
 
 	tokenProvider := antigravity.NewTokenProvider(oauth.TokenProviderParams{

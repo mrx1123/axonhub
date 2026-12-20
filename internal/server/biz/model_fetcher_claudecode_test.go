@@ -8,6 +8,7 @@
 package biz
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -207,4 +208,65 @@ func TestClaudeCodeCatalogThirdParty(t *testing.T) {
 	require.False(t, result.Fallback)
 	require.Equal(t, []ModelIdentify{{ID: "relay-model"}}, result.Models)
 	require.Equal(t, 1, calls)
+}
+
+func TestClaudeCodeCatalogSavedChannelUsesInstanceProxy(t *testing.T) {
+	ctx := authz.WithSystemBypass(t.Context(), "test-claude-catalog-instance-proxy")
+	db := enttest.NewEntClient(t, "sqlite3", "file:"+url.QueryEscape(t.Name())+"?mode=memory&_fk=0")
+	defer db.Close()
+
+	proxyTargets := make(chan string, 1)
+	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyTargets <- r.Method + " " + r.Host + " " + r.Header.Get("Proxy-Authorization")
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxyServer.Close()
+
+	stored := objects.ChannelCredentials{OAuth: &objects.OAuthCredentials{AccessToken: "account-a"}}
+	ch := db.Channel.Create().SetName("saved-catalog").
+		SetType(channel.TypeClaudecode).SetBaseURL(claudeCodeAPI).
+		SetCredentials(stored).SetSupportedModels([]string{"old"}).
+		SetDefaultTestModel("old").SaveX(ctx)
+	db.InstanceChannelProxy.Create().
+		SetInstanceID("inst-a").
+		SetChannelID(ch.ID).
+		SetProxy(&httpclient.ProxyConfig{
+			Type:     httpclient.ProxyTypeURL,
+			URL:      proxyServer.URL,
+			Username: "proxy-user",
+			Password: "proxy-secret",
+		}).
+		SetVersion(1).
+		SetUpdatedBy("test").
+		SaveX(ctx)
+
+	client := httpclient.NewHttpClientWithClient(&http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("saved channel catalog must use the saved instance proxy")
+		return nil, nil
+	})})
+	svc := &ChannelService{AbstractService: &AbstractService{db: db}, httpClient: client}
+	svc.instanceConfig = InstanceConfig{ID: "inst-a"}
+	fetcher := NewModelFetcher(client, svc)
+
+	// The browser only knows the masked proxy (blank password); the stored
+	// instance override must still be used with its full secret.
+	result, err := fetcher.FetchModels(ctx, FetchModelsInput{
+		ChannelType: "claudecode",
+		BaseURL:     claudeCodeAPI,
+		ChannelID:   &ch.ID,
+		Proxy: &httpclient.ProxyConfig{
+			Type:     httpclient.ProxyTypeURL,
+			URL:      proxyServer.URL,
+			Username: "proxy-user",
+		},
+	})
+	require.NoError(t, err)
+	require.True(t, result.Fallback)
+	select {
+	case got := <-proxyTargets:
+		require.Contains(t, got, "CONNECT api.anthropic.com:443")
+		require.Equal(t, "Basic "+base64.StdEncoding.EncodeToString([]byte("proxy-user:proxy-secret")), strings.TrimPrefix(got, "CONNECT api.anthropic.com:443 "))
+	default:
+		t.Fatal("saved instance proxy did not receive the catalog request")
+	}
 }

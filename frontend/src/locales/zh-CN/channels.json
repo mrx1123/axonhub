@@ -690,6 +690,10 @@
   "channels.dialogs.proxy.instance.testSavedHint": "测试使用已保存配置，修改后请先保存。",
   "channels.dialogs.proxy.instance.createHint": "代理仅保存到当前实例 {{id}}，不影响其他实例。",
   "channels.dialogs.proxy.instance.saveFailedCreate": "渠道已创建，但本实例代理保存失败，请到渠道代理设置中重试。",
+  "channels.dialogs.proxy.instance.infoLoading": "正在读取当前实例信息，完成后才能保存本实例代理。",
+  "channels.dialogs.proxy.instance.infoError": "无法读取当前实例信息，未保存或修改任何代理；请重试。",
+  "channels.dialogs.proxy.instance.retry": "重试",
+  "channels.dialogs.proxy.instance.oauthSavedHint": "编辑已有渠道时，OAuth 交换与 xAI SSO 会使用该渠道在本实例已保存的代理配置（含已保存密码与禁用覆盖）；修改代理后请先保存渠道。",
 
   "channels.dialogs.transformOptions.action": "转换选项",
   "channels.dialogs.transformOptions.title": "转换选项",
