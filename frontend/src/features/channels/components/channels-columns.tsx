@@ -44,11 +44,12 @@ import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { DataTableColumnHeader } from '@/components/data-table-column-header';
 import { useChannels } from '../context/channels-context';
-import { useTestChannel, useUpdateChannel } from '../data/channels';
+import { useInstanceChannelProxy, useInstanceInfo, useTestChannel, useUpdateChannel } from '../data/channels';
 import { CHANNEL_CONFIGS, getProvider } from '../data/config_channels';
 import { Channel } from '../data/schema';
 import { formatQuotaBalance, parseQuotaBalances, parseQuotaLimits } from '../../system/data/quotas';
 import type { QuotaRoutingMode } from '../../system/data/system';
+import { resolveEffectiveChannelProxy } from '../utils/proxy-scope';
 import { getChannelQuotaRoutingIndicator } from '../utils/quota-routing-status';
 import { ChannelHealthCell } from './channel-health-cell';
 import { ChannelLimiterCell } from './channel-limiter-cell';
@@ -667,7 +668,10 @@ TagsCell.displayName = 'TagsCell';
 
 const ProxyCell = memo(({ row }: { row: Row<Channel> }) => {
   const { t } = useTranslation();
-  const proxy = row.original.settings?.proxy;
+  const { data: instanceInfo } = useInstanceInfo();
+  const instanceScoped = Boolean(instanceInfo?.instanceId);
+  const { data: instanceProxy } = useInstanceChannelProxy(row.original.id, instanceScoped);
+  const { proxy } = resolveEffectiveChannelProxy(instanceScoped ? instanceProxy : null, row.original.settings?.proxy);
 
   if (!proxy || proxy.type === 'disabled') {
     return (

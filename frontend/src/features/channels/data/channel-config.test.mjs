@@ -243,7 +243,7 @@ test('channel proxy connection reuse setting is submitted, echoed, and localized
   );
 
   const proxySelections = channelsData.match(/proxy\s*\{[\s\S]*?\}/g) ?? [];
-  assert.equal(proxySelections.length, 6, 'all channel proxy selections should be covered by this assertion');
+  assert.equal(proxySelections.length, 8, 'all channel and instance proxy selections should be covered by this assertion');
   for (const selection of proxySelections) {
     assert.match(selection, /disableConnectionReuse/, 'channel proxy queries should echo disableConnectionReuse');
   }
@@ -254,14 +254,17 @@ test('channel proxy connection reuse setting is submitted, echoed, and localized
   const testSection = proxyDialog.slice(proxyDialog.indexOf('const handleTest'), proxyDialog.indexOf('return ('));
   assert.match(
     submitSection,
-    /const proxyConfig[\s\S]*disableConnectionReuse:\s*values\.disableConnectionReuse/,
-    'channel save payload should send disableConnectionReuse'
+    /const proxyConfig = buildProxyConfigInput\(values\)/,
+    'channel save payload should build the proxy config through the shared helper'
   );
+  const proxyScope = read('features/channels/utils/proxy-scope.ts');
   assert.match(
-    testSection,
-    /const proxyConfig[\s\S]*disableConnectionReuse:\s*values\.disableConnectionReuse/,
-    'channel test payload should send disableConnectionReuse'
+    proxyScope,
+    /disableConnectionReuse:\s*values\.disableConnectionReuse/,
+    'proxy save payload should send disableConnectionReuse'
   );
+  assert.doesNotMatch(testSection, /disableConnectionReuse:/, 'testing uses the saved proxy configuration');
+  assert.match(testSection, /testChannel\.mutateAsync\(\{\s*channelID: currentRow\.id,\s*modelID: currentRow\.defaultTestModel,/);
   const presetPayload = submitSection.match(/saveProxyPreset\.mutate\(\{[\s\S]*?\}\);/)?.[0] ?? '';
   assert.doesNotMatch(presetPayload, /disableConnectionReuse/, 'proxy presets should remain address and credential only');
   assert.match(

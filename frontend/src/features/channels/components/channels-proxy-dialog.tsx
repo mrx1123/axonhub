@@ -1,12 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { IconPlayerPlay } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -14,13 +15,20 @@ import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, For
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import LongText from '@/components/long-text';
-import { useUpdateChannel, useTestChannel } from '../data/channels';
-import { Channel } from '../data/schema';
-import { mergeChannelSettingsForUpdate } from '../utils/merge';
-import { ErrorDisplay } from '../utils/error-formatter';
 import { useProxyPresets, useSaveProxyPreset } from '@/features/system/data/system';
-import { usePermissions } from '@/hooks/usePermissions';
+import {
+  useDeleteInstanceChannelProxy,
+  useInstanceChannelProxy,
+  useInstanceInfo,
+  useSaveInstanceChannelProxy,
+  useUpdateChannel,
+  useTestChannel,
+  isInstanceChannelProxyConflict,
+} from '../data/channels';
+import { Channel } from '../data/schema';
+import { ErrorDisplay } from '../utils/error-formatter';
+import { mergeChannelSettingsForUpdate } from '../utils/merge';
+import { buildProxyConfigInput, resolveEffectiveChannelProxy } from '../utils/proxy-scope';
 
 interface Props {
   open: boolean;
@@ -64,24 +72,76 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
   const { t } = useTranslation();
   const updateChannel = useUpdateChannel();
   const testChannel = useTestChannel();
+  const saveInstanceProxy = useSaveInstanceChannelProxy();
+  const deleteInstanceProxy = useDeleteInstanceChannelProxy();
+  const { data: instanceInfo, isLoading: instanceInfoLoading } = useInstanceInfo(open);
+  const instanceId = instanceInfo?.instanceId || '';
+  const instanceScoped = instanceId !== '';
+  const {
+    data: instanceProxy,
+    isLoading: instanceProxyLoading,
+    isFetched: instanceProxyFetched,
+  } = useInstanceChannelProxy(currentRow.id, open && instanceScoped);
+  const effectiveProxy = resolveEffectiveChannelProxy(instanceScoped ? instanceProxy : null, currentRow.settings?.proxy);
+  const hasSavedPassword = Boolean(instanceScoped && instanceProxy?.hasPassword);
   const [isTesting, setIsTesting] = useState(false);
   const { data: proxyPresets = [] } = useProxyPresets();
   const saveProxyPreset = useSaveProxyPreset();
   const { hasSystemScope } = usePermissions();
   const [testResult, setTestResult] = useState<{ success: boolean; message?: string | null; latency?: number } | null>(null);
+  const initializedKeyRef = useRef('');
 
   const form = useForm<ProxyConfig>({
     resolver: zodResolver(proxyConfigSchema),
     defaultValues: {
-      type: (currentRow.settings?.proxy?.type as ProxyType) || ProxyType.ENVIRONMENT,
-      url: currentRow.settings?.proxy?.url || '',
-      username: currentRow.settings?.proxy?.username || '',
-      password: currentRow.settings?.proxy?.password || '',
-      disableConnectionReuse: currentRow.settings?.proxy?.disableConnectionReuse || false,
+      type: effectiveProxy.proxy.type as ProxyType,
+      url: effectiveProxy.proxy.url || '',
+      username: effectiveProxy.proxy.username || '',
+      password: hasSavedPassword ? '' : effectiveProxy.proxy.password || '',
+      disableConnectionReuse: effectiveProxy.proxy.disableConnectionReuse || false,
     },
   });
 
+  useEffect(() => {
+    if (!open) {
+      initializedKeyRef.current = '';
+      setTestResult(null);
+      return;
+    }
+    if (instanceInfoLoading || (instanceScoped && (instanceProxyLoading || !instanceProxyFetched))) {
+      return;
+    }
+    const key = [currentRow.id, instanceId, instanceScoped ? (instanceProxy ? `v${instanceProxy.version}` : 'inherit') : 'shared'].join(
+      ':'
+    );
+    if (initializedKeyRef.current === key) {
+      return;
+    }
+    initializedKeyRef.current = key;
+    const proxy = resolveEffectiveChannelProxy(instanceScoped ? instanceProxy : null, currentRow.settings?.proxy);
+    form.reset({
+      type: proxy.proxy.type as ProxyType,
+      url: proxy.proxy.url || '',
+      username: proxy.proxy.username || '',
+      password: instanceScoped && instanceProxy ? '' : proxy.proxy.password || '',
+      disableConnectionReuse: proxy.proxy.disableConnectionReuse || false,
+    });
+    setTestResult(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    open,
+    instanceInfoLoading,
+    instanceScoped,
+    instanceProxyLoading,
+    instanceProxyFetched,
+    instanceId,
+    instanceProxy?.version,
+    currentRow.id,
+  ]);
+
   const selectedProxyType = form.watch('type');
+  const loading = instanceInfoLoading || (instanceScoped && instanceProxyLoading);
+  const saving = saveInstanceProxy.isPending || updateChannel.isPending;
 
   const handlePresetSelect = (presetUrl: string) => {
     const preset = proxyPresets.find((p) => p.url === presetUrl);
@@ -93,43 +153,70 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
     }
   };
 
+  const savePresetIfAllowed = (values: ProxyConfig) => {
+    if (hasSystemScope('write_settings') && values.type === ProxyType.URL && values.url) {
+      const existingPreset = proxyPresets.find((p) => p.url === values.url);
+      saveProxyPreset.mutate({
+        name: existingPreset?.name,
+        url: values.url,
+        username: values.username || undefined,
+        password: values.password || undefined,
+      });
+    }
+  };
+
   const onSubmit = async (values: ProxyConfig) => {
+    const proxyConfig = buildProxyConfigInput(values);
     try {
-      // Prepare proxy config
-      const proxyConfig = {
-        type: values.type,
-        ...(values.type === ProxyType.URL && {
-          url: values.url,
-          username: values.username || undefined,
-          password: values.password || undefined,
-          disableConnectionReuse: values.disableConnectionReuse,
-        }),
-      };
-
-      const nextSettings = mergeChannelSettingsForUpdate(currentRow.settings, {
-        proxy: proxyConfig,
-      });
-
-      await updateChannel.mutateAsync({
-        id: currentRow.id,
-        input: {
-          settings: nextSettings,
-        },
-      });
-      toast.success(t('channels.messages.updateSuccess'));
-      // Auto-save to proxy presets (preserve existing name if available)
-      if (hasSystemScope('write_settings') && values.type === ProxyType.URL && values.url) {
-        const existingPreset = proxyPresets.find((p) => p.url === values.url);
-        saveProxyPreset.mutate({
-          name: existingPreset?.name,
-          url: values.url,
-          username: values.username || undefined,
-          password: values.password || undefined,
+      if (instanceScoped) {
+        // Page edits always target this instance's override, never the shared channel row.
+        await saveInstanceProxy.mutateAsync({
+          channelID: currentRow.id,
+          proxy: proxyConfig,
+          expectedVersion: instanceProxy?.version,
         });
+        toast.success(t('channels.dialogs.proxy.instance.saveSuccess'));
+      } else {
+        const nextSettings = mergeChannelSettingsForUpdate(currentRow.settings, {
+          proxy: proxyConfig,
+        });
+        await updateChannel.mutateAsync({
+          id: currentRow.id,
+          input: {
+            settings: nextSettings,
+          },
+        });
+        toast.success(t('channels.messages.updateSuccess'));
       }
+      savePresetIfAllowed(values);
       onOpenChange(false);
-    } catch (_error) {
-      toast.error(t('common.errors.internalServerError'));
+    } catch (error) {
+      if (isInstanceChannelProxyConflict(error)) {
+        toast.error(t('channels.dialogs.proxy.instance.conflict'));
+        return;
+      }
+      const message = error instanceof Error ? error.message : '';
+      toast.error(message || t('common.errors.internalServerError'));
+    }
+  };
+
+  const handleRestore = async () => {
+    if (!instanceScoped || !instanceProxy) {
+      return;
+    }
+    try {
+      await deleteInstanceProxy.mutateAsync({
+        channelID: currentRow.id,
+        expectedVersion: instanceProxy.version,
+      });
+      toast.success(t('channels.dialogs.proxy.instance.restoreSuccess'));
+    } catch (error) {
+      if (isInstanceChannelProxyConflict(error)) {
+        toast.error(t('channels.dialogs.proxy.instance.conflict'));
+        return;
+      }
+      const message = error instanceof Error ? error.message : '';
+      toast.error(message || t('common.errors.internalServerError'));
     }
   };
 
@@ -138,24 +225,12 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
     setTestResult(null);
 
     try {
-      // Get current form values
-      const values = form.getValues();
-
-      // Prepare proxy config for testing
-      const proxyConfig = {
-        type: values.type,
-        ...(values.type === ProxyType.URL && {
-          url: values.url,
-          username: values.username || undefined,
-          password: values.password || undefined,
-          disableConnectionReuse: values.disableConnectionReuse,
-        }),
-      };
-
+      // The test endpoint resolves the saved effective proxy (instance override
+      // first, shared channel proxy otherwise), so a stored password never has
+      // to be echoed back to the browser.
       const result = await testChannel.mutateAsync({
         channelID: currentRow.id,
         modelID: currentRow.defaultTestModel,
-        proxy: proxyConfig,
       });
 
       setTestResult({
@@ -205,6 +280,16 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
               <CardDescription>{t('channels.dialogs.proxy.config.description')}</CardDescription>
             </CardHeader>
             <CardContent>
+              {instanceScoped && (
+                <div className='bg-muted/40 mb-4 space-y-1 rounded-md border p-3 text-xs'>
+                  <p className='font-medium'>{t('channels.dialogs.proxy.instance.scopedHint', { id: instanceId })}</p>
+                  {instanceProxy && (
+                    <p className='text-muted-foreground'>
+                      {t('channels.dialogs.proxy.instance.instanceOverrideHint', { version: instanceProxy.version })}
+                    </p>
+                  )}
+                </div>
+              )}
               <Form {...form}>
                 <form className='space-y-4'>
                   <FormField
@@ -213,7 +298,7 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>{t('channels.dialogs.proxy.fields.type.label')}</FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value}>
+                        <Select onValueChange={field.onChange} value={field.value} disabled={loading}>
                           <FormControl>
                             <SelectTrigger>
                               <SelectValue placeholder={t('channels.dialogs.proxy.fields.type.placeholder')} />
@@ -287,7 +372,15 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
                           <FormItem>
                             <FormLabel>{t('channels.dialogs.proxy.fields.password.label')}</FormLabel>
                             <FormControl>
-                              <Input type='password' placeholder={t('channels.dialogs.proxy.fields.password.placeholder')} {...field} />
+                              <Input
+                                type='password'
+                                placeholder={
+                                  hasSavedPassword
+                                    ? t('channels.dialogs.proxy.instance.passwordSavedPlaceholder')
+                                    : t('channels.dialogs.proxy.fields.password.placeholder')
+                                }
+                                {...field}
+                              />
                             </FormControl>
                             <FormMessage />
                           </FormItem>
@@ -348,17 +441,25 @@ export function ChannelsProxyDialog({ open, onOpenChange, currentRow }: Props) {
           )}
         </div>
 
-        <DialogFooter>
-          <Button type='button' variant='outline' onClick={handleTest} disabled={isTesting || testChannel.isPending}>
-            <IconPlayerPlay className='mr-2 h-4 w-4' />
-            {isTesting ? t('channels.dialogs.proxy.testing') : t('channels.dialogs.proxy.test')}
-          </Button>
+        <DialogFooter className='sm:justify-between'>
+          <div className='flex flex-wrap items-center gap-2'>
+            <Button type='button' variant='outline' onClick={handleTest} disabled={isTesting || testChannel.isPending || loading}>
+              <IconPlayerPlay className='mr-2 h-4 w-4' />
+              {isTesting ? t('channels.dialogs.proxy.testing') : t('channels.dialogs.proxy.test')}
+            </Button>
+            {instanceScoped && instanceProxy && (
+              <Button type='button' variant='ghost' onClick={handleRestore} disabled={deleteInstanceProxy.isPending || loading}>
+                {t('channels.dialogs.proxy.instance.restore')}
+              </Button>
+            )}
+            {instanceScoped && <span className='text-muted-foreground text-xs'>{t('channels.dialogs.proxy.instance.testSavedHint')}</span>}
+          </div>
           <div className='flex gap-2'>
             <Button type='button' variant='outline' onClick={() => onOpenChange(false)}>
               {t('common.buttons.cancel')}
             </Button>
-            <Button type='button' onClick={form.handleSubmit(onSubmit)} disabled={updateChannel.isPending}>
-              {updateChannel.isPending ? t('common.buttons.saving') : t('common.buttons.save')}
+            <Button type='button' onClick={form.handleSubmit(onSubmit)} disabled={saving || loading}>
+              {saving ? t('common.buttons.saving') : t('common.buttons.save')}
             </Button>
           </div>
         </DialogFooter>

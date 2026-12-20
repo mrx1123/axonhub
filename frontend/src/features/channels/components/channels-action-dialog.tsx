@@ -45,6 +45,9 @@ import {
   useCreateChannel,
   useDuplicateChannel,
   useUpdateChannelSettings,
+  useInstanceInfo,
+  useInstanceChannelProxy,
+  useSaveInstanceChannelProxy,
   useFetchModels,
   useAllChannelNames,
   useAllChannelTags,
@@ -106,6 +109,7 @@ import { xaiDecodeSSO, xaiOAuthExchange, xaiOAuthStart } from '../data/xai';
 import { ProxyConfig, useOAuthFlow } from '../hooks/use-oauth-flow';
 import { mergeChannelSettingsForUpdate } from '../utils/merge';
 import { isValidModelPattern, matchesModelPattern } from '../utils/pattern';
+import { buildProxyConfigInput, resolveEffectiveChannelProxy, shouldSaveInstanceOverrideOnCreate } from '../utils/proxy-scope';
 import { ApiKeyStrategyFields, type APIKeyStrategyValue } from './channel-api-key-strategy';
 import { ChannelModelAliases } from './channel-model-preview';
 import { ProxyType } from './channels-proxy-dialog';
@@ -593,6 +597,14 @@ export function ChannelsActionDialog({
   const createChannel = useCreateChannel();
   const duplicateChannel = useDuplicateChannel();
   const updateChannelSettings = useUpdateChannelSettings();
+  const saveInstanceProxy = useSaveInstanceChannelProxy();
+  const { data: instanceInfo } = useInstanceInfo(open);
+  const instanceId = instanceInfo?.instanceId || '';
+  const instanceScoped = instanceId !== '';
+  const { data: instanceProxy, isFetched: instanceProxyFetched } = useInstanceChannelProxy(
+    initialRow?.id || '',
+    open && isEdit && instanceScoped
+  );
   const fetchModels = useFetchModels();
   const syncChannelModels = useSyncChannelModels();
   const { data: allChannelNames = [], isSuccess: allChannelNamesLoaded } = useAllChannelNames({ enabled: open && isDuplicate });
@@ -670,6 +682,26 @@ export function ChannelsActionDialog({
   const [proxyUrl, setProxyUrl] = useState(() => initialRow?.settings?.proxy?.url || '');
   const [proxyUsername, setProxyUsername] = useState(() => initialRow?.settings?.proxy?.username || '');
   const [proxyPassword, setProxyPassword] = useState(() => initialRow?.settings?.proxy?.password || '');
+
+  // Editing a channel reads this instance's effective proxy (instance override
+  // first, shared channel proxy otherwise) for OAuth exchanges and model fetches
+  // that rely on the proxy fields.
+  const appliedInstanceProxyKeyRef = useRef('');
+  useEffect(() => {
+    if (!open || !isEdit || !instanceScoped || !instanceProxyFetched) {
+      return;
+    }
+    const key = `${initialRow?.id || ''}:${instanceProxy ? `v${instanceProxy.version}` : 'inherit'}`;
+    if (appliedInstanceProxyKeyRef.current === key) {
+      return;
+    }
+    appliedInstanceProxyKeyRef.current = key;
+    const effective = resolveEffectiveChannelProxy(instanceProxy, initialRow?.settings?.proxy);
+    setProxyType(effective.proxy.type as ProxyType);
+    setProxyUrl(effective.proxy.url || '');
+    setProxyUsername(effective.proxy.username || '');
+    setProxyPassword(instanceProxy ? '' : effective.proxy.password || '');
+  }, [open, isEdit, instanceScoped, instanceProxyFetched, instanceProxy, initialRow]);
   const [passThroughUserAgent, setPassThroughUserAgent] = useState<boolean | null>(() => {
     return initialRow?.settings?.passThroughUserAgent ?? null;
   });
@@ -1122,10 +1154,7 @@ export function ChannelsActionDialog({
   const localSettingsSnapshot = JSON.stringify({
     supportedModels,
     manualModels,
-    proxyType,
-    proxyUrl,
-    proxyUsername,
-    proxyPassword,
+    ...(!isEdit ? { proxyType, proxyUrl, proxyUsername, proxyPassword } : {}),
     passThroughUserAgent,
     passThroughBody,
     quotaRoutingMode,
@@ -1926,18 +1955,19 @@ export function ChannelsActionDialog({
         });
         toast.success(t('channels.messages.updateSuccess'));
       } else {
-        const proxyConfig = {
+        const proxyConfig = buildProxyConfigInput({
           type: proxyType as 'disabled' | 'environment' | 'url',
-          ...(proxyType === ProxyType.URL && {
-            url: proxyUrl,
-            username: proxyUsername || undefined,
-            password: proxyPassword || undefined,
-          }),
-        };
+          url: proxyUrl,
+          username: proxyUsername,
+          password: proxyPassword,
+        });
 
+        // With instance.id configured the proxy is stored per instance after the
+        // channel is created; the shared channel row stays proxy-less so other
+        // instances are unaffected.
         const nextSettings = mergeChannelSettingsForUpdate(settingsForSubmit, {
           realtime,
-          proxy: proxyConfig,
+          proxy: instanceScoped ? null : proxyConfig,
           passThroughUserAgent,
           passThroughBody,
           retryableStatusCodes,
@@ -1965,13 +1995,25 @@ export function ChannelsActionDialog({
         } as z.infer<typeof createChannelInputSchema>;
         if (currentRealtime && !matchingRealtime && createInput.settings) createInput.settings.modelProtocols = withoutRealtimeModelProtocols(createInput.settings.modelProtocols);
 
+        let createdChannel: Channel | undefined;
         if (isDuplicate && duplicateFromRow) {
-          await duplicateChannel.mutateAsync({
+          createdChannel = await duplicateChannel.mutateAsync({
             sourceID: duplicateFromRow.id,
             input: createInput,
           });
         } else {
-          await createChannel.mutateAsync(createInput);
+          createdChannel = await createChannel.mutateAsync(createInput);
+        }
+
+        if (instanceScoped && createdChannel && shouldSaveInstanceOverrideOnCreate(proxyConfig)) {
+          try {
+            await saveInstanceProxy.mutateAsync({
+              channelID: createdChannel.id,
+              proxy: proxyConfig,
+            });
+          } catch (_error) {
+            toast.error(t('channels.dialogs.proxy.instance.saveFailedCreate'));
+          }
         }
 
         // Auto-save proxy preset (preserve existing name if available)
@@ -2869,6 +2911,11 @@ export function ChannelsActionDialog({
                                   />
                                 </div>
                               </>
+                            )}
+                            {instanceScoped && (
+                              <p className='text-muted-foreground text-xs'>
+                                {t('channels.dialogs.proxy.instance.createHint', { id: instanceId })}
+                              </p>
                             )}
                           </div>
                         </FormItem>

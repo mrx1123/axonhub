@@ -274,6 +274,24 @@ export const proxyConfigSchema = z.object({
 });
 export type ProxyConfig = z.infer<typeof proxyConfigSchema>;
 
+// Current AxonHub instance identity and this instance's channel proxy override.
+export const instanceInfoSchema = z.object({
+  instanceId: z.string(),
+  serverName: z.string(),
+});
+export type InstanceInfo = z.infer<typeof instanceInfoSchema>;
+
+export const instanceChannelProxySchema = z.object({
+  instanceId: z.string(),
+  channelID: z.string(),
+  proxy: proxyConfigSchema,
+  hasPassword: z.boolean(),
+  version: z.number(),
+  updatedAt: z.string().nullable().optional(),
+  updatedBy: z.string().nullable().optional(),
+});
+export type InstanceChannelProxy = z.infer<typeof instanceChannelProxySchema>;
+
 // Transform Options
 export const reasoningEffortMappingSchema = z.object({
   from: z.string().min(1),

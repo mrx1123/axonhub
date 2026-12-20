@@ -32,6 +32,10 @@ import {
   channelSummaryConnectionSchema,
   ChannelSettings,
   ProxyConfig,
+  InstanceInfo,
+  InstanceChannelProxy,
+  instanceInfoSchema,
+  instanceChannelProxySchema,
   ChannelPolicies,
   ChannelModelPrice,
   ModelPrice,
@@ -637,6 +641,61 @@ const TEST_CHANNEL_MUTATION = `
       error
       message
     }
+  }
+`;
+
+const INSTANCE_INFO_QUERY = `
+  query InstanceInfo {
+    instanceInfo {
+      instanceId
+      serverName
+    }
+  }
+`;
+
+const INSTANCE_CHANNEL_PROXY_QUERY = `
+  query InstanceChannelProxy($channelID: ID!) {
+    instanceChannelProxy(channelID: $channelID) {
+      instanceId
+      channelID
+      proxy {
+        type
+        url
+        username
+        password
+        disableConnectionReuse
+      }
+      hasPassword
+      version
+      updatedAt
+      updatedBy
+    }
+  }
+`;
+
+const SAVE_INSTANCE_CHANNEL_PROXY_MUTATION = `
+  mutation SaveInstanceChannelProxy($input: SaveInstanceChannelProxyInput!) {
+    saveInstanceChannelProxy(input: $input) {
+      instanceId
+      channelID
+      proxy {
+        type
+        url
+        username
+        password
+        disableConnectionReuse
+      }
+      hasPassword
+      version
+      updatedAt
+      updatedBy
+    }
+  }
+`;
+
+const DELETE_INSTANCE_CHANNEL_PROXY_MUTATION = `
+  mutation DeleteInstanceChannelProxy($channelID: ID!, $expectedVersion: Int) {
+    deleteInstanceChannelProxy(channelID: $channelID, expectedVersion: $expectedVersion)
   }
 `;
 
@@ -2905,3 +2964,102 @@ export function useDeleteDisabledChannelAPIKeys() {
     },
   });
 }
+
+function isInstanceChannelProxyConflict(error: unknown): boolean {
+  return error instanceof Error && /instance channel proxy was modified/i.test(error.message);
+}
+
+export function useInstanceInfo(enabled = true) {
+  return useQuery({
+    queryKey: ['instanceInfo'],
+    queryFn: async () => {
+      const data = await graphqlRequest<{ instanceInfo: InstanceInfo }>(INSTANCE_INFO_QUERY);
+      return instanceInfoSchema.parse(data.instanceInfo);
+    },
+    enabled,
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+export function useInstanceChannelProxy(channelID: string, enabled = true) {
+  return useQuery({
+    queryKey: ['instanceChannelProxy', channelID],
+    queryFn: async () => {
+      const data = await graphqlRequest<{ instanceChannelProxy: InstanceChannelProxy | null }>(INSTANCE_CHANNEL_PROXY_QUERY, {
+        channelID,
+      });
+      return data.instanceChannelProxy ? instanceChannelProxySchema.parse(data.instanceChannelProxy) : null;
+    },
+    enabled: enabled && Boolean(channelID),
+  });
+}
+
+export interface SaveInstanceChannelProxyMutationInput {
+  channelID: string;
+  proxy: ProxyConfig;
+  expectedVersion?: number;
+}
+
+export function useSaveInstanceChannelProxy() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ channelID, proxy, expectedVersion }: SaveInstanceChannelProxyMutationInput) => {
+      const data = await graphqlRequest<{ saveInstanceChannelProxy: InstanceChannelProxy }>(SAVE_INSTANCE_CHANNEL_PROXY_MUTATION, {
+        input: {
+          channelID,
+          proxy: {
+            type: proxy.type,
+            ...(proxy.type === 'url' && {
+              url: proxy.url,
+              username: proxy.username || undefined,
+              password: proxy.password || undefined,
+              disableConnectionReuse: proxy.disableConnectionReuse,
+            }),
+          },
+          expectedVersion,
+        },
+      });
+      return instanceChannelProxySchema.parse(data.saveInstanceChannelProxy);
+    },
+    onSuccess: (data, variables) => {
+      queryClient.setQueryData(['instanceChannelProxy', variables.channelID], data);
+      queryClient.invalidateQueries({ queryKey: ['instanceChannelProxy', variables.channelID] });
+    },
+    onError: (error, variables) => {
+      if (isInstanceChannelProxyConflict(error)) {
+        queryClient.invalidateQueries({ queryKey: ['instanceChannelProxy', variables.channelID] });
+      }
+    },
+  });
+}
+
+export interface DeleteInstanceChannelProxyMutationInput {
+  channelID: string;
+  expectedVersion?: number;
+}
+
+export function useDeleteInstanceChannelProxy() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ channelID, expectedVersion }: DeleteInstanceChannelProxyMutationInput) => {
+      const data = await graphqlRequest<{ deleteInstanceChannelProxy: boolean }>(DELETE_INSTANCE_CHANNEL_PROXY_MUTATION, {
+        channelID,
+        expectedVersion,
+      });
+      return data.deleteInstanceChannelProxy;
+    },
+    onSuccess: (_data, variables) => {
+      queryClient.setQueryData(['instanceChannelProxy', variables.channelID], null);
+      queryClient.invalidateQueries({ queryKey: ['instanceChannelProxy', variables.channelID] });
+    },
+    onError: (error, variables) => {
+      if (isInstanceChannelProxyConflict(error)) {
+        queryClient.invalidateQueries({ queryKey: ['instanceChannelProxy', variables.channelID] });
+      }
+    },
+  });
+}
+
+export { isInstanceChannelProxyConflict };
