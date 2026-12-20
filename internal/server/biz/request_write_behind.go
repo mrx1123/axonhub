@@ -1,4 +1,4 @@
-// 职责: 本地持久化请求/执行终结与 usage 的写后异步队列，包含重试、死信和重启恢复。
+// 职责: 本地持久化请求/执行开始、终结与 usage 的写后异步队列，包含重试、死信和重启恢复。
 // 关联文件:
 //
 //	internal/server/biz/request.go
@@ -11,7 +11,7 @@
 //
 // 注意事项:
 //
-//	spool 目录必须每实例独立；请求开始阶段的写入不经过此队列。
+//	spool 目录必须每实例独立；请求开始、终结与 usage 写入都经过此队列。
 package biz
 
 import (
@@ -45,8 +45,8 @@ import (
 	"github.com/looplj/axonhub/llm/httpclient"
 )
 
-// WriteBehindConfig controls the local durable queue that persists request
-// finalization after the response has been handed to the client.
+// WriteBehindConfig controls the local durable queue that persists request and
+// execution starts, terminal updates, and usage logs after the response is dispatched.
 type WriteBehindConfig struct {
 	Enabled      bool          `conf:"enabled" yaml:"enabled" json:"enabled"`
 	Dir          string        `conf:"dir" yaml:"dir" json:"dir"`
@@ -279,7 +279,7 @@ func newRequestWriteBehind(svc *RequestService, cfg WriteBehindConfig) *requestW
 	}
 }
 
-func (w *requestWriteBehind) Enabled() bool {
+func (w *requestWriteBehind) enabled() bool {
 	return w != nil && w.cfg.Enabled
 }
 
@@ -325,7 +325,7 @@ func (w *requestWriteBehind) executionKey(id int) string {
 	return w.executionKeys[id].key
 }
 
-func (w *requestWriteBehind) EnsureDirs() error {
+func (w *requestWriteBehind) ensureDirs() error {
 	w.dirOnce.Do(func() {
 		for _, dir := range []string{w.cfg.Dir, w.processingDir(), w.deadDir()} {
 			if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -346,10 +346,10 @@ func (w *requestWriteBehind) deadDir() string {
 }
 
 func (w *requestWriteBehind) Start(ctx context.Context) error {
-	if !w.Enabled() {
+	if !w.enabled() {
 		return nil
 	}
-	if err := w.EnsureDirs(); err != nil {
+	if err := w.ensureDirs(); err != nil {
 		return err
 	}
 	w.startOnce.Do(func() {
@@ -371,7 +371,7 @@ func (w *requestWriteBehind) Start(ctx context.Context) error {
 }
 
 func (w *requestWriteBehind) Stop(ctx context.Context) {
-	if !w.Enabled() || !w.started {
+	if !w.enabled() || !w.started {
 		return
 	}
 	w.stopOnce.Do(func() {
@@ -679,10 +679,10 @@ func (w *requestWriteBehind) clearInflight(id string) {
 }
 
 func (w *requestWriteBehind) enqueue(task *writeBehindTask) error {
-	if !w.Enabled() {
+	if !w.enabled() {
 		return errWriteBehindDisabled
 	}
-	if err := w.EnsureDirs(); err != nil {
+	if err := w.ensureDirs(); err != nil {
 		return err
 	}
 	if task.ID == "" {
@@ -1062,7 +1062,7 @@ func (s *RequestService) StopWriteBehind(ctx context.Context) {
 }
 
 func (s *RequestService) writeBehindEnabled() bool {
-	return s != nil && s.writeBehind != nil && s.writeBehind.Enabled()
+	return s != nil && s.writeBehind != nil && s.writeBehind.enabled()
 }
 
 // RecordUsageLog is the write-behind-aware entry point for usage persistence.
@@ -1086,7 +1086,7 @@ func (s *RequestService) RecordUsageLog(ctx context.Context, req *ent.Request, e
 	if s.UsageLogService == nil {
 		return nil
 	}
-	_, err := s.UsageLogService.CreateUsageLogFromRequest(ctx, req, execution, usage)
+	_, err := s.UsageLogService.CreateUsageLogFromRequest(ctx, req, execution, usage, "")
 	return err
 }
 

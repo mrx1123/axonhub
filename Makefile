@@ -17,12 +17,13 @@ generate-openapi:
 	cd internal/server/gql/openapi && go generate
 	@echo "Generation completed!"
 
-# Static builds are the default for every target architecture (amd64/arm64).
+# Builds are static by default for every target architecture (amd64/arm64);
+# override CGO_ENABLED to opt out.
 CGO_ENABLED ?= 0
 
 # Build the backend application
 build-backend:
-	@echo "Building axonhub backend (static, CGO_ENABLED=$(CGO_ENABLED))..."
+	@echo "Building axonhub backend (CGO_ENABLED=$(CGO_ENABLED))..."
 	CGO_ENABLED=$(CGO_ENABLED) ./scripts/build-binary.sh axonhub
 	@echo "Backend build completed!"
 

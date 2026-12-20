@@ -221,15 +221,10 @@ func (s *UsageLogService) CreateUsageLogFromRequest(
 	request *ent.Request,
 	requestExec *ent.RequestExecution,
 	usage *llm.Usage,
-	writeBehindKey ...string,
+	writeBehindKey string,
 ) (*ent.UsageLog, error) {
 	if request == nil || usage == nil {
 		return nil, nil
-	}
-
-	key := ""
-	if len(writeBehindKey) > 0 {
-		key = writeBehindKey[0]
 	}
 	usageLog, err := s.CreateUsageLog(ctx, CreateUsageLogParams{
 		RequestID:      request.ID,
@@ -240,7 +235,7 @@ func (s *UsageLogService) CreateUsageLogFromRequest(
 		Source:         usagelog.Source(request.Source),
 		Format:         request.Format,
 		APIKeyID:       lo.ToPtr(request.APIKeyID),
-		WriteBehindKey: key,
+		WriteBehindKey: writeBehindKey,
 	})
 	if err != nil {
 		return nil, err

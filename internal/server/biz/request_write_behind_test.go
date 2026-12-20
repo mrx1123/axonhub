@@ -216,7 +216,7 @@ func TestRequestWriteBehind_UsageIsIdempotent(t *testing.T) {
 	require.NoError(t, svc.RecordUsageLog(ctx, req, execution, &llm.Usage{TotalTokens: 3}))
 
 	// Persist the same usage synchronously first, then let the queued copy run.
-	_, err := svc.UsageLogService.CreateUsageLogFromRequest(ctx, req, execution, &llm.Usage{TotalTokens: 3})
+	_, err := svc.UsageLogService.CreateUsageLogFromRequest(ctx, req, execution, &llm.Usage{TotalTokens: 3}, "")
 	require.NoError(t, err)
 
 	startWriteBehindForTest(t, svc)
@@ -251,7 +251,7 @@ func TestRequestWriteBehind_RetryRequeuesAndBacksOff(t *testing.T) {
 	w := newRequestWriteBehind(nil, WriteBehindConfig{
 		Enabled: true, Dir: dir, Workers: 1, RetryInitial: 20 * time.Millisecond, RetryMax: 40 * time.Millisecond, ScanInterval: 5 * time.Millisecond,
 	})
-	require.NoError(t, w.EnsureDirs())
+	require.NoError(t, w.ensureDirs())
 	id := "retry-test"
 	path := filepath.Join(w.processingDir(), id+".json")
 	require.NoError(t, os.WriteFile(path, []byte(`{"version":1,"id":"retry-test","kind":"finalize_request"}`), 0o600))
@@ -286,16 +286,3 @@ func TestRequestWriteBehind_DependencyGate(t *testing.T) {
 }
 
 func ptrInt64(v int64) *int64 { return &v }
-
-func mustFirstJSON(t *testing.T, dir string) string {
-	t.Helper()
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
-			return entry.Name()
-		}
-	}
-	t.Fatal("no spool file found")
-	return ""
-}

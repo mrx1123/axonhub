@@ -131,7 +131,7 @@ func loadConfig(configFile string) (Config, string, error) {
 	}
 
 	if v.IsSet("proxy") {
-		log.Warn(context.Background(), "Config `proxy` is no longer supported and is ignored; configure channel proxies in the web UI (per-instance overrides require instance.id)")
+		log.Warn(context.Background(), "Config `proxy` is no longer supported and is ignored; configure channel proxies through the API (per-instance overrides require instance.id)")
 	}
 
 	cfg, err := unmarshal(v)

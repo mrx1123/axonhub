@@ -724,11 +724,6 @@ const systemReconcileInterval = 60 * time.Second
 // runs happen in the background on a fixed interval.
 func (s *SystemService) Start() {
 	s.startOnce.Do(func() {
-		if s.reconcileStopCh != nil {
-			// Already running (or not startable); nothing to do.
-			return
-		}
-
 		if s.db == nil {
 			return
 		}
@@ -743,10 +738,6 @@ func (s *SystemService) Start() {
 // the database without relying on cross-instance invalidation, on a fixed
 // interval. The synchronous first run happens in Start before this loop starts.
 func (s *SystemService) startReconcileLoop() {
-	if s.db == nil {
-		return
-	}
-
 	s.reconcileStopCh = make(chan struct{})
 
 	go func() {

@@ -155,15 +155,15 @@ input ProxyConfigInput {
   disableConnectionReuse: Boolean
 }
 
-# Current instance identity, used by the channel proxy dialog to show which
-# instance an override applies to.
+# Current instance identity, used by API clients to show which instance an
+# override applies to.
 type InstanceInfo {
   instanceId: String!
   serverName: String!
 }
 
 # This instance's channel proxy override. The password is never returned;
-# hasPassword tells the UI whether an empty password keeps a stored secret.
+# hasPassword indicates whether an empty password keeps the stored secret.
 type InstanceChannelProxy {
   instanceId: String!
   channelID: ID!

@@ -15,7 +15,7 @@
 //
 //	只缓存身份字段，不提供状态或时间戳快照。放进请求 context 的 trace/thread 也只有这些字段。
 //	事务和其他数据库客户端绕过缓存。
-//	删除、重命名及父实体删除在提交后失效；Redis 通知为尽力交付，TTL 限制漏通知的影响。
+//	删除、重命名及父实体删除在提交后失效；Redis/PostgreSQL 通知为尽力交付，TTL 限制漏通知的影响。
 
 package biz
 
@@ -219,18 +219,11 @@ func (c *requestIdentityCache) refreshAsync(ctx context.Context, key requestIden
 // ResolveTraceForRequest returns ID, ProjectID, TraceID, and ThreadID only.
 // Status, timestamps, and edges are zero, including the value stored in the
 // request context. Entity readers keep using GetOrCreateTrace.
-// WriteBehindEnabled reports whether request identities are persisted after the
-// request has been dispatched. In that mode resolving an identity must not touch
-// the database on the request path.
-func (s *TraceService) WriteBehindEnabled() bool {
-	return s != nil && s.requestService != nil && s.requestService.writeBehindEnabled()
-}
-
 func (s *TraceService) ResolveTraceForRequest(ctx context.Context, projectID int, externalID string, threadID *int) (*ent.Trace, error) {
 	if project, ok := contexts.GetProjectID(ctx); !ok || project != projectID {
 		return nil, fmt.Errorf("trace project does not match request")
 	}
-	if s.WriteBehindEnabled() {
+	if s.writeBehindEnabled() {
 		value := &ent.Trace{ProjectID: projectID, TraceID: externalID}
 		if threadID != nil {
 			value.ThreadID = *threadID
@@ -253,6 +246,13 @@ func (s *TraceService) ResolveTraceForRequest(ctx context.Context, projectID int
 	return &ent.Trace{ID: value.id, ProjectID: projectID, TraceID: externalID, ThreadID: value.threadID}, nil
 }
 
+// writeBehindEnabled reports whether request identities are persisted after the
+// request has been dispatched. In that mode resolving an identity must not touch
+// the database on the request path.
+func (s *TraceService) writeBehindEnabled() bool {
+	return s != nil && s.requestService != nil && s.requestService.writeBehindEnabled()
+}
+
 // ResolveThreadForRequest returns ID, ProjectID, and ThreadID only.
 // Status, timestamps, and edges are zero, including the value stored in the
 // request context. Status readers keep using GetOrCreateThread.
@@ -260,7 +260,7 @@ func (s *ThreadService) ResolveThreadForRequest(ctx context.Context, projectID i
 	if project, ok := contexts.GetProjectID(ctx); !ok || project != projectID {
 		return nil, fmt.Errorf("thread project does not match request")
 	}
-	if s.traceService != nil && s.traceService.WriteBehindEnabled() {
+	if s.traceService != nil && s.traceService.writeBehindEnabled() {
 		return &ent.Thread{ProjectID: projectID, ThreadID: externalID}, nil
 	}
 	client := s.entFromContext(ctx)

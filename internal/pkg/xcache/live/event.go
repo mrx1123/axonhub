@@ -11,7 +11,7 @@ const (
 	// EventForceRefresh triggers a full refresh ignoring lastUpdate.
 	EventForceRefresh
 	// EventInvalidateKeys invalidates specific keys (IndexedCache only).
-	// Invalidated keys will be reloaded on next Get call.
+	// Peers remove the keys and trigger an incremental refresh in the background.
 	EventInvalidateKeys
 	// EventReloadKeys forces immediate reload of specific keys (IndexedCache only).
 	EventReloadKeys

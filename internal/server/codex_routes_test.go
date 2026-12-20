@@ -87,6 +87,14 @@ func newCodexRouteHarness(t *testing.T) *codexRouteHarness {
 	return h
 }
 
+func (h *codexRouteHarness) warmKey(t *testing.T, key string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		_, err := h.keys.GetAPIKey(h.ctx, key)
+		return err == nil
+	}, 2*time.Second, 10*time.Millisecond, "api key cache did not warm")
+}
+
 func (h *codexRouteHarness) request(method, path, key string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, nil)
 	if key != "" {

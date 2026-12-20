@@ -21,9 +21,3 @@ func resolveProxy(ch *ent.Channel, resolver ChannelProxyResolver) *httpclient.Pr
 
 	return nil
 }
-
-// proxyAware is implemented by quota checkers that honor the instance-local
-// channel proxy override.
-type proxyAware interface {
-	SetChannelProxyResolver(ChannelProxyResolver)
-}

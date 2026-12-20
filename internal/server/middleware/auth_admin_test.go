@@ -81,7 +81,7 @@ func setupAdminGraphqlAuth(t *testing.T) adminGraphqlAuthFixture {
 		value, err := biz.GenerateAPIKey("ah")
 		require.NoError(t, err)
 
-		created := client.APIKey.Create().
+		client.APIKey.Create().
 			SetName(name).
 			SetKey(value).
 			SetUserID(owner.ID).
@@ -89,7 +89,10 @@ func setupAdminGraphqlAuth(t *testing.T) adminGraphqlAuthFixture {
 			SetType(keyType).
 			SetStatus(apikey.StatusEnabled).
 			SaveX(ctx)
-		apiKeySvc.CacheAPIKey(created)
+		require.Eventually(t, func() bool {
+			_, err := apiKeySvc.GetAPIKey(ctx, value)
+			return err == nil
+		}, time.Second, 10*time.Millisecond, "api key cache did not warm")
 
 		return value
 	}

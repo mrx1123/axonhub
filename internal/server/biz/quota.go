@@ -206,15 +206,6 @@ func (s *QuotaService) quotaCheckCacheKey(ctx context.Context, apiKeyID int, quo
 	return fmt.Sprintf("%d:%s:%s", apiKeyID, encoded, loc.String())
 }
 
-func (s *QuotaService) storeQuotaCheckResult(cacheKey string, result QuotaCheckResult) {
-	s.quotaCacheMu.Lock()
-	if s.quotaCache == nil {
-		s.quotaCache = make(map[string]quotaCheckCacheEntry)
-	}
-	s.quotaCache[cacheKey] = quotaCheckCacheEntry{result: result, expires: time.Now().Add(quotaCheckCacheTTL)}
-	s.quotaCacheMu.Unlock()
-}
-
 func (s *QuotaService) storeQuotaCheckResultIfGeneration(apiKeyID int, cacheKey string, result QuotaCheckResult, generation uint64) bool {
 	s.quotaCacheMu.Lock()
 	defer s.quotaCacheMu.Unlock()

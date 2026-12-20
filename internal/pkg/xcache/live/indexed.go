@@ -119,7 +119,7 @@ type IndexedOptions[K comparable, V any] struct {
 	// Supports all event types:
 	//   - EventRefresh: incremental refresh with time comparison
 	//   - EventForceRefresh: full refresh ignoring lastUpdate
-	//   - EventInvalidateKeys: invalidate specific keys (removed from cache, reloaded on next Get)
+	//   - EventInvalidateKeys: invalidate specific keys and trigger an incremental refresh
 	//   - EventReloadKeys: force immediate reload of specific keys
 	Watcher watcher.Watcher[CacheEvent[K]]
 }
@@ -413,10 +413,11 @@ func (c *IndexedCache[K, V]) loadOne(ctx context.Context, key K) (V, error) {
 	return result.(V), nil
 }
 
-// Invalidate removes a single item from cache.
-// The item will be reloaded on next Get call.
-// Loads and refreshes that started before this call do not publish the key afterward,
-// and a Get that starts after it does not join such a load.
+// Invalidate removes a single item from cache. Watch subscribers trigger an
+// incremental refresh; a Get that arrives before the refresh returns a local
+// miss and schedules a background load. Loads and refreshes that started before
+// this call do not publish the key afterward, and a Get that starts after it
+// does not join such a load.
 func (c *IndexedCache[K, V]) Invalidate(key K) {
 	c.mu.Lock()
 	c.epochs[key]++
@@ -586,28 +587,5 @@ func (c *IndexedCache[K, V]) watchWorker(ch <-chan CacheEvent[K]) {
 				cancel()
 			}
 		}
-	}
-}
-
-// CleanupExpired removes all expired items from the cache.
-// This can be called periodically to free up memory.
-func (c *IndexedCache[K, V]) CleanupExpired() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	expiredCount := 0
-
-	for key, item := range c.index {
-		if item.IsExpired() {
-			delete(c.index, key)
-
-			expiredCount++
-		}
-	}
-
-	if expiredCount > 0 {
-		log.Debug(context.Background(), "indexed cache cleanup expired",
-			log.String("name", c.opts.Name),
-			log.Int("expired_count", expiredCount))
 	}
 }

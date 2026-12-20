@@ -634,39 +634,6 @@ func TestIndexedCache_WatcherReloadKeys(t *testing.T) {
 	}, time.Second, 10*time.Millisecond)
 }
 
-func TestIndexedCache_CleanupExpired(t *testing.T) {
-	cache := NewIndexedCache(IndexedOptions[string, *testItem]{
-		Name:            "test_cleanup",
-		TTL:             100 * time.Millisecond,
-		KeyFunc:         func(v *testItem) string { return v.Key },
-		RefreshInterval: time.Hour,
-		LoadOneFunc: func(ctx context.Context, key string) (*testItem, error) {
-			return &testItem{Key: key, Value: "loaded"}, nil
-		},
-		LoadSinceFunc: func(ctx context.Context, since time.Time) ([]*testItem, time.Time, error) {
-			return nil, time.Now(), nil
-		},
-	})
-	defer cache.Stop()
-
-	// Set items
-	cache.Set("key1", &testItem{Key: "key1", Value: "v1"})
-	cache.Set("key2", &testItem{Key: "key2", Value: "v2"})
-	assert.Equal(t, 2, cache.Len())
-
-	// Wait for expiration
-	time.Sleep(150 * time.Millisecond)
-
-	// Items should still be in map but expired
-	assert.Equal(t, 0, cache.Len()) // Len excludes expired items
-
-	// Cleanup expired
-	cache.CleanupExpired()
-
-	// Verify cleanup
-	assert.Equal(t, 0, cache.Len())
-}
-
 func TestIndexedCache_NoTTL(t *testing.T) {
 	cache := NewIndexedCache(IndexedOptions[string, *testItem]{
 		Name:            "test_no_ttl",

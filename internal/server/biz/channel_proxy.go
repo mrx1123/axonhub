@@ -42,7 +42,7 @@ type InstanceConfig struct {
 	ServerName string `conf:"-" yaml:"-" json:"-"`
 }
 
-// InstanceInfo is the read-only system information exposed to the web UI.
+// InstanceInfo is the read-only system information exposed to API clients.
 type InstanceInfo struct {
 	InstanceID string
 	ServerName string
@@ -141,8 +141,8 @@ func validateProxyConfig(proxy *httpclient.ProxyConfig) error {
 			return errors.New("proxy URL is required when proxy type is url")
 		}
 		// Never include the raw URL or the parser error in the returned error:
-		// URLs may carry credentials, and this error is surfaced to the UI and
-		// logged by the quota/cache refresh paths.
+		// URLs may carry credentials, and this error is surfaced to API callers
+		// and logged by the quota/cache refresh paths.
 		parsed, err := url.Parse(raw)
 		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 			return errors.New("invalid proxy URL: must include a valid scheme and host")

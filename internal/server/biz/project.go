@@ -63,7 +63,7 @@ const projectReconcileInterval = 60 * time.Second
 // the first request after a restart.
 func (s *ProjectService) Start() {
 	s.startOnce.Do(func() {
-		if s.db == nil || s.reconcileStopCh != nil {
+		if s.db == nil {
 			return
 		}
 

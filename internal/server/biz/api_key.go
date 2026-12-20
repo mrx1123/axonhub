@@ -1115,12 +1115,6 @@ func (s *APIKeyService) cacheAPIKey(apiKey *ent.APIKey) {
 	s.APIKeyCache.Set(buildAPIKeyCacheKey(apiKey.Key), apiKey)
 }
 
-// CacheAPIKey writes apiKey to the local cache immediately. Callers that seed
-// or restore keys outside the service use it to keep lookups warm.
-func (s *APIKeyService) CacheAPIKey(apiKey *ent.APIKey) {
-	s.cacheAPIKey(apiKey)
-}
-
 func (s *APIKeyService) notifyAPIKeyCacheRefresh(ctx context.Context) {
 	if err := s.apiKeyNotifier.Notify(ctx, live.NewRefreshEvent[string](time.Now())); err != nil {
 		log.Warn(ctx, "api key cache watcher refresh notify failed", log.Cause(err))

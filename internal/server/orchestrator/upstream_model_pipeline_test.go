@@ -196,7 +196,7 @@ func TestUpstreamModelPipeline_ChannelModelPricingAfterOverride(t *testing.T) {
 	require.Equal(t, "wire-b", gjson.GetBytes(executor.lastRequest.Body, "model").String())
 
 	usage := &llm.Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15}
-	usageLog, err := state.UsageLogService.CreateUsageLogFromRequest(ctx, state.Request, state.RequestExec, usage)
+	usageLog, err := state.UsageLogService.CreateUsageLogFromRequest(ctx, state.Request, state.RequestExec, usage, "")
 	require.NoError(t, err)
 	require.Equal(t, "routed-a", usageLog.ModelID)
 	require.NotNil(t, usageLog.TotalCost)

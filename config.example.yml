@@ -136,7 +136,7 @@ cache:
 
   # Memory cache configuration
   memory:
-    expiration: "5s"            # Memory cache TTL (env: AXONHUB_CACHE_MEMORY_EXPIRATION)
+    expiration: "30m"           # Memory cache TTL; freshness comes from reconciliation/invalidation (env: AXONHUB_CACHE_MEMORY_EXPIRATION)
     cleanup_interval: "10m"     # Memory cache cleanup interval (env: AXONHUB_CACHE_MEMORY_CLEANUP_INTERVAL)
   
   # Redis cache configuration

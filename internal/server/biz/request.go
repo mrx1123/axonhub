@@ -83,8 +83,8 @@ func NewRequestService(
 	)
 }
 
-// NewRequestServiceWithWriteBehind is the fx constructor; tests and embedded
-// callers use NewRequestService, which leaves write-behind disabled.
+// NewRequestServiceWithWriteBehind is the fx constructor; tests use
+// NewRequestService, which leaves write-behind disabled.
 func NewRequestServiceWithWriteBehind(
 	ent *ent.Client,
 	cacheConfig xcache.Config,
@@ -502,14 +502,15 @@ func (s *RequestService) CreateRequest(
 		if thread, ok := contexts.GetThread(ctx); ok && thread != nil {
 			threadExternalID = thread.ThreadID
 		}
-		syntheticBody := objects.JSONRawMessage("{}")
+		var syntheticBody objects.JSONRawMessage
 		requestBodyChunked := false
-		if useExternalStorage {
+		switch {
+		case useExternalStorage:
 			syntheticBody = objects.JSONRawMessage("{}")
-		} else if chunked != nil {
+		case chunked != nil:
 			syntheticBody = chunked.Manifest
 			requestBodyChunked = true
-		} else {
+		default:
 			syntheticBody = sanitizeJSONForStorage(requestBodyBytes)
 		}
 

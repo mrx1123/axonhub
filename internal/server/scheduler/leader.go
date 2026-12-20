@@ -26,11 +26,7 @@ import (
 	"github.com/looplj/axonhub/internal/log"
 )
 
-const (
-	defaultLeaderLeaseTTL = 30 * time.Second
-	defaultLeaderRenew    = 10 * time.Second
-	defaultLeaderRetry    = 5 * time.Second
-)
+const defaultLeaderLeaseTTL = 30 * time.Second
 
 // DBLeader elects a single scheduler leader using a row in scheduler_leases.
 // The row carries an owner, a monotonically increasing epoch and a lease
@@ -81,10 +77,6 @@ func NewOwnerID() string {
 	}
 	return fmt.Sprintf("%s:%d:%s", host, os.Getpid(), hex.EncodeToString(b[:]))
 }
-
-func (l *DBLeader) Name() string            { return l.name }
-func (l *DBLeader) Owner() string           { return l.owner }
-func (l *DBLeader) LeaseTTL() time.Duration { return l.ttl }
 
 // IsLeader reports the last known leadership state. It is safe to call from
 // any goroutine.
