@@ -249,6 +249,20 @@ func (_c *RequestCreate) SetNillableExternalID(v *string) *RequestCreate {
 	return _c
 }
 
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (_c *RequestCreate) SetWriteBehindKey(v string) *RequestCreate {
+	_c.mutation.SetWriteBehindKey(v)
+	return _c
+}
+
+// SetNillableWriteBehindKey sets the "write_behind_key" field if the given value is not nil.
+func (_c *RequestCreate) SetNillableWriteBehindKey(v *string) *RequestCreate {
+	if v != nil {
+		_c.SetWriteBehindKey(*v)
+	}
+	return _c
+}
+
 // SetStatus sets the "status" field.
 func (_c *RequestCreate) SetStatus(v request.Status) *RequestCreate {
 	_c.mutation.SetStatus(v)
@@ -581,6 +595,11 @@ func (_c *RequestCreate) check() error {
 			return &ValidationError{Name: "external_id", err: fmt.Errorf(`ent: validator failed for field "Request.external_id": %w`, err)}
 		}
 	}
+	if v, ok := _c.mutation.WriteBehindKey(); ok {
+		if err := request.WriteBehindKeyValidator(v); err != nil {
+			return &ValidationError{Name: "write_behind_key", err: fmt.Errorf(`ent: validator failed for field "Request.write_behind_key": %w`, err)}
+		}
+	}
 	if _, ok := _c.mutation.Status(); !ok {
 		return &ValidationError{Name: "status", err: errors.New(`ent: missing required field "Request.status"`)}
 	}
@@ -686,6 +705,10 @@ func (_c *RequestCreate) createSpec() (*Request, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.ExternalID(); ok {
 		_spec.SetField(request.FieldExternalID, field.TypeString, value)
 		_node.ExternalID = value
+	}
+	if value, ok := _c.mutation.WriteBehindKey(); ok {
+		_spec.SetField(request.FieldWriteBehindKey, field.TypeString, value)
+		_node.WriteBehindKey = &value
 	}
 	if value, ok := _c.mutation.Status(); ok {
 		_spec.SetField(request.FieldStatus, field.TypeEnum, value)
@@ -1045,6 +1068,24 @@ func (u *RequestUpsert) UpdateExternalID() *RequestUpsert {
 // ClearExternalID clears the value of the "external_id" field.
 func (u *RequestUpsert) ClearExternalID() *RequestUpsert {
 	u.SetNull(request.FieldExternalID)
+	return u
+}
+
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (u *RequestUpsert) SetWriteBehindKey(v string) *RequestUpsert {
+	u.Set(request.FieldWriteBehindKey, v)
+	return u
+}
+
+// UpdateWriteBehindKey sets the "write_behind_key" field to the value that was provided on create.
+func (u *RequestUpsert) UpdateWriteBehindKey() *RequestUpsert {
+	u.SetExcluded(request.FieldWriteBehindKey)
+	return u
+}
+
+// ClearWriteBehindKey clears the value of the "write_behind_key" field.
+func (u *RequestUpsert) ClearWriteBehindKey() *RequestUpsert {
+	u.SetNull(request.FieldWriteBehindKey)
 	return u
 }
 
@@ -1439,6 +1480,27 @@ func (u *RequestUpsertOne) UpdateExternalID() *RequestUpsertOne {
 func (u *RequestUpsertOne) ClearExternalID() *RequestUpsertOne {
 	return u.Update(func(s *RequestUpsert) {
 		s.ClearExternalID()
+	})
+}
+
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (u *RequestUpsertOne) SetWriteBehindKey(v string) *RequestUpsertOne {
+	return u.Update(func(s *RequestUpsert) {
+		s.SetWriteBehindKey(v)
+	})
+}
+
+// UpdateWriteBehindKey sets the "write_behind_key" field to the value that was provided on create.
+func (u *RequestUpsertOne) UpdateWriteBehindKey() *RequestUpsertOne {
+	return u.Update(func(s *RequestUpsert) {
+		s.UpdateWriteBehindKey()
+	})
+}
+
+// ClearWriteBehindKey clears the value of the "write_behind_key" field.
+func (u *RequestUpsertOne) ClearWriteBehindKey() *RequestUpsertOne {
+	return u.Update(func(s *RequestUpsert) {
+		s.ClearWriteBehindKey()
 	})
 }
 
@@ -2025,6 +2087,27 @@ func (u *RequestUpsertBulk) UpdateExternalID() *RequestUpsertBulk {
 func (u *RequestUpsertBulk) ClearExternalID() *RequestUpsertBulk {
 	return u.Update(func(s *RequestUpsert) {
 		s.ClearExternalID()
+	})
+}
+
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (u *RequestUpsertBulk) SetWriteBehindKey(v string) *RequestUpsertBulk {
+	return u.Update(func(s *RequestUpsert) {
+		s.SetWriteBehindKey(v)
+	})
+}
+
+// UpdateWriteBehindKey sets the "write_behind_key" field to the value that was provided on create.
+func (u *RequestUpsertBulk) UpdateWriteBehindKey() *RequestUpsertBulk {
+	return u.Update(func(s *RequestUpsert) {
+		s.UpdateWriteBehindKey()
+	})
+}
+
+// ClearWriteBehindKey clears the value of the "write_behind_key" field.
+func (u *RequestUpsertBulk) ClearWriteBehindKey() *RequestUpsertBulk {
+	return u.Update(func(s *RequestUpsert) {
+		s.ClearWriteBehindKey()
 	})
 }
 

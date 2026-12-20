@@ -28,6 +28,10 @@ type CacheEvent[K any] struct {
 	UpdatedAt time.Time
 	// Keys specifies which keys to invalidate or reload (for EventInvalidateKeys/EventReloadKeys).
 	Keys []K
+	// Origin optionally identifies the instance that published the event. A
+	// cache configured with the same InstanceID has already applied the local
+	// mutation and ignores its own redundant invalidation.
+	Origin string `json:"origin,omitempty"`
 }
 
 // NewRefreshEvent creates a refresh event with the given update time.

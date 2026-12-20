@@ -49,13 +49,18 @@ type NanoGPTPeriod struct {
 }
 
 type NanoGPTQuotaChecker struct {
-	httpClient *httpclient.HttpClient
+	httpClient    *httpclient.HttpClient
+	proxyResolver ChannelProxyResolver
 }
 
 func NewNanoGPTQuotaChecker(httpClient *httpclient.HttpClient) *NanoGPTQuotaChecker {
 	return &NanoGPTQuotaChecker{
 		httpClient: httpClient,
 	}
+}
+
+func (c *NanoGPTQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
 }
 
 func (c *NanoGPTQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
@@ -81,8 +86,8 @@ func (c *NanoGPTQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (
 
 	// Use proxy-configured HTTP client if available
 	hc := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = c.httpClient.WithProxy(proxy)
 	}
 
 	resp, err := hc.Do(ctx, httpRequest)

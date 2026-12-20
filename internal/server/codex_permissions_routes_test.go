@@ -27,6 +27,7 @@ func TestCodexRoutes_KeyIPRestriction(t *testing.T) {
 	h := newCodexRouteHarness(t)
 	require.NoError(t, h.system.SetCodexCompatibilitySettings(h.ctx, biz.CodexCompatibilitySettings{Enabled: true, ChannelID: &h.source.ID}))
 	restricted := h.db.APIKey.Create().SetName("restricted").SetKey("ah-restricted").SetType(apikey.TypeUser).SetUserID(h.key.UserID).SetProjectID(h.key.ProjectID).SetAllowedIps([]string{"10.0.0.1"}).SaveX(h.ctx)
+	h.keys.CacheAPIKey(restricted)
 	require.Equal(t, 403, h.request("GET", "/codex/v1/user-auth-credential/whoami", restricted.Key).Code)
 }
 
@@ -41,6 +42,7 @@ func TestCodexRoutes_CallerPermissionDenied(t *testing.T) {
 	h.db.Channel.UpdateOneID(h.source.ID).SetBaseURL(upstream.URL).SaveX(h.ctx)
 	require.NoError(t, h.system.SetCodexCompatibilitySettings(h.ctx, biz.CodexCompatibilitySettings{Enabled: true, ChannelID: &h.source.ID}))
 	restricted := h.db.APIKey.Create().SetName("restricted").SetKey("ah-restricted").SetType(apikey.TypeUser).SetUserID(h.key.UserID).SetProjectID(h.key.ProjectID).SetScopes([]string{"write_requests"}).SaveX(h.ctx)
+	h.keys.CacheAPIKey(restricted)
 	require.Equal(t, 403, h.request("GET", "/codex/models", restricted.Key).Code)
 	require.Zero(t, catalogCalls.Load())
 }

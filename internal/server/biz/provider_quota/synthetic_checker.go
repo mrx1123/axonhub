@@ -72,7 +72,8 @@ type SyntheticRollingFiveHourLimit struct {
 }
 
 type SyntheticQuotaChecker struct {
-	httpClient *httpclient.HttpClient
+	httpClient    *httpclient.HttpClient
+	proxyResolver ChannelProxyResolver
 }
 
 func NewSyntheticQuotaChecker(httpClient *httpclient.HttpClient) *SyntheticQuotaChecker {
@@ -81,6 +82,9 @@ func NewSyntheticQuotaChecker(httpClient *httpclient.HttpClient) *SyntheticQuota
 	}
 }
 
+func (c *SyntheticQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
+}
 func (c *SyntheticQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
 	apiKey := strings.TrimSpace(ch.Credentials.APIKey)
 	if apiKey == "" && len(ch.Credentials.APIKeys) > 0 {
@@ -101,8 +105,8 @@ func (c *SyntheticQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel)
 		Build()
 
 	hc := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = c.httpClient.WithProxy(proxy)
 	}
 
 	resp, err := hc.Do(ctx, httpRequest)

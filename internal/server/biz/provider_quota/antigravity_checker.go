@@ -34,17 +34,22 @@ type antigravityQuotaResponse struct {
 }
 
 type AntigravityQuotaChecker struct {
-	httpClient *httpclient.HttpClient
+	httpClient    *httpclient.HttpClient
+	proxyResolver ChannelProxyResolver
 }
 
 func NewAntigravityQuotaChecker(httpClient *httpclient.HttpClient) *AntigravityQuotaChecker {
 	return &AntigravityQuotaChecker{httpClient: httpClient}
 }
 
+func (c *AntigravityQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
+}
+
 func (c *AntigravityQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
 	httpClient := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		httpClient = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		httpClient = c.httpClient.WithProxy(proxy)
 	}
 
 	accessToken, projectID, err := c.credentials(ctx, ch, httpClient)

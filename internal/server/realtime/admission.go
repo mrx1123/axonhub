@@ -6,8 +6,9 @@
 //
 // 注意事项:
 //
-//	内存模式仅约束单进程；多实例必须共享 Redis。同槽 Lua 原子获取所有维度。
-//	租约存活超过会话硬超时；进程崩溃后自动过期，释放按随机会话标识幂等执行。
+//	未配置 Redis 时只约束本进程（节点级准入）；配置 Redis 缓存模式时多实例共享
+//	同槽 Lua 原子获取所有维度。租约存活超过会话硬超时；进程崩溃后自动过期，
+//	释放按随机会话标识幂等执行。
 //	断线交接最多等待一秒；等待不撤销旧租约、不提高上限，每个密钥仅允许一个等待者。
 
 package realtime
@@ -94,7 +95,8 @@ func NewAdmission(client redis.UniversalClient, limits Limits, maxDuration time.
 
 // AcquireForReconnect allows one bounded handoff while a disconnected socket's
 // reader catches EOF and its workers join. It never evicts a live connection or
-// retries a rate denial/backend failure. Redis remains the atomic authority.
+// retries a rate denial/backend failure. Redis, when configured, remains the
+// atomic authority; memory mode uses the node-local map.
 func (a *Admission) AcquireForReconnect(ctx context.Context, key, project, channel int, sessionID string) (func(), error) {
 	release, err := a.Acquire(ctx, key, project, channel, sessionID)
 	if !errors.Is(err, errConcurrentAdmission) {

@@ -386,6 +386,7 @@ type pluginEndpointFixture struct {
 	channelID      int
 	pages          *ent.Plugin
 	other          *ent.Plugin
+	apiKeySvc      *biz.APIKeyService
 }
 
 func newPluginEndpointFixture(t *testing.T, name string, catalogHTTP ...*http.Client) *pluginEndpointFixture {
@@ -539,6 +540,7 @@ func newPluginEndpointFixture(t *testing.T, name string, catalogHTTP ...*http.Cl
 		channelID:      ch.ID,
 		pages:          pages,
 		other:          other,
+		apiKeySvc:      apiKeySvc,
 	}
 }
 
@@ -718,6 +720,7 @@ var pluginMutationFieldSnapshot = []string{
 	"deleteChannel",
 	"deleteChannelOverrideTemplate",
 	"deleteDisabledChannelAPIKeys",
+	"deleteInstanceChannelProxy",
 	"deleteModel",
 	"deletePlugin",
 	"deletePluginKV",
@@ -750,6 +753,7 @@ var pluginMutationFieldSnapshot = []string{
 	"runPluginTask",
 	"saveChannelEndpoints",
 	"saveChannelModelPrices",
+	"saveInstanceChannelProxy",
 	"saveProxyPreset",
 	"setPluginKV",
 	"syncChannelModels",

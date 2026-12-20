@@ -16,6 +16,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/channeloverridetemplate"
 	"github.com/looplj/axonhub/internal/ent/channelprobe"
 	"github.com/looplj/axonhub/internal/ent/datastorage"
+	"github.com/looplj/axonhub/internal/ent/instancechannelproxy"
 	"github.com/looplj/axonhub/internal/ent/invitation"
 	"github.com/looplj/axonhub/internal/ent/model"
 	"github.com/looplj/axonhub/internal/ent/oidcidentity"
@@ -35,6 +36,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/requestbodychunkref"
 	"github.com/looplj/axonhub/internal/ent/requestexecution"
 	"github.com/looplj/axonhub/internal/ent/role"
+	"github.com/looplj/axonhub/internal/ent/schedulerlease"
 	"github.com/looplj/axonhub/internal/ent/system"
 	"github.com/looplj/axonhub/internal/ent/thread"
 	"github.com/looplj/axonhub/internal/ent/trace"
@@ -314,6 +316,33 @@ func (f TraverseDataStorage) Traverse(ctx context.Context, q ent.Query) error {
 		return f(ctx, q)
 	}
 	return fmt.Errorf("unexpected query type %T. expect *ent.DataStorageQuery", q)
+}
+
+// The InstanceChannelProxyFunc type is an adapter to allow the use of ordinary function as a Querier.
+type InstanceChannelProxyFunc func(context.Context, *ent.InstanceChannelProxyQuery) (ent.Value, error)
+
+// Query calls f(ctx, q).
+func (f InstanceChannelProxyFunc) Query(ctx context.Context, q ent.Query) (ent.Value, error) {
+	if q, ok := q.(*ent.InstanceChannelProxyQuery); ok {
+		return f(ctx, q)
+	}
+	return nil, fmt.Errorf("unexpected query type %T. expect *ent.InstanceChannelProxyQuery", q)
+}
+
+// The TraverseInstanceChannelProxy type is an adapter to allow the use of ordinary function as Traverser.
+type TraverseInstanceChannelProxy func(context.Context, *ent.InstanceChannelProxyQuery) error
+
+// Intercept is a dummy implementation of Intercept that returns the next Querier in the pipeline.
+func (f TraverseInstanceChannelProxy) Intercept(next ent.Querier) ent.Querier {
+	return next
+}
+
+// Traverse calls f(ctx, q).
+func (f TraverseInstanceChannelProxy) Traverse(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.InstanceChannelProxyQuery); ok {
+		return f(ctx, q)
+	}
+	return fmt.Errorf("unexpected query type %T. expect *ent.InstanceChannelProxyQuery", q)
 }
 
 // The InvitationFunc type is an adapter to allow the use of ordinary function as a Querier.
@@ -802,6 +831,33 @@ func (f TraverseRole) Traverse(ctx context.Context, q ent.Query) error {
 	return fmt.Errorf("unexpected query type %T. expect *ent.RoleQuery", q)
 }
 
+// The SchedulerLeaseFunc type is an adapter to allow the use of ordinary function as a Querier.
+type SchedulerLeaseFunc func(context.Context, *ent.SchedulerLeaseQuery) (ent.Value, error)
+
+// Query calls f(ctx, q).
+func (f SchedulerLeaseFunc) Query(ctx context.Context, q ent.Query) (ent.Value, error) {
+	if q, ok := q.(*ent.SchedulerLeaseQuery); ok {
+		return f(ctx, q)
+	}
+	return nil, fmt.Errorf("unexpected query type %T. expect *ent.SchedulerLeaseQuery", q)
+}
+
+// The TraverseSchedulerLease type is an adapter to allow the use of ordinary function as Traverser.
+type TraverseSchedulerLease func(context.Context, *ent.SchedulerLeaseQuery) error
+
+// Intercept is a dummy implementation of Intercept that returns the next Querier in the pipeline.
+func (f TraverseSchedulerLease) Intercept(next ent.Querier) ent.Querier {
+	return next
+}
+
+// Traverse calls f(ctx, q).
+func (f TraverseSchedulerLease) Traverse(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.SchedulerLeaseQuery); ok {
+		return f(ctx, q)
+	}
+	return fmt.Errorf("unexpected query type %T. expect *ent.SchedulerLeaseQuery", q)
+}
+
 // The SystemFunc type is an adapter to allow the use of ordinary function as a Querier.
 type SystemFunc func(context.Context, *ent.SystemQuery) (ent.Value, error)
 
@@ -1010,6 +1066,8 @@ func NewQuery(q ent.Query) (Query, error) {
 		return &query[*ent.ChannelProbeQuery, predicate.ChannelProbe, channelprobe.OrderOption]{typ: ent.TypeChannelProbe, tq: q}, nil
 	case *ent.DataStorageQuery:
 		return &query[*ent.DataStorageQuery, predicate.DataStorage, datastorage.OrderOption]{typ: ent.TypeDataStorage, tq: q}, nil
+	case *ent.InstanceChannelProxyQuery:
+		return &query[*ent.InstanceChannelProxyQuery, predicate.InstanceChannelProxy, instancechannelproxy.OrderOption]{typ: ent.TypeInstanceChannelProxy, tq: q}, nil
 	case *ent.InvitationQuery:
 		return &query[*ent.InvitationQuery, predicate.Invitation, invitation.OrderOption]{typ: ent.TypeInvitation, tq: q}, nil
 	case *ent.ModelQuery:
@@ -1046,6 +1104,8 @@ func NewQuery(q ent.Query) (Query, error) {
 		return &query[*ent.RequestExecutionQuery, predicate.RequestExecution, requestexecution.OrderOption]{typ: ent.TypeRequestExecution, tq: q}, nil
 	case *ent.RoleQuery:
 		return &query[*ent.RoleQuery, predicate.Role, role.OrderOption]{typ: ent.TypeRole, tq: q}, nil
+	case *ent.SchedulerLeaseQuery:
+		return &query[*ent.SchedulerLeaseQuery, predicate.SchedulerLease, schedulerlease.OrderOption]{typ: ent.TypeSchedulerLease, tq: q}, nil
 	case *ent.SystemQuery:
 		return &query[*ent.SystemQuery, predicate.System, system.OrderOption]{typ: ent.TypeSystem, tq: q}, nil
 	case *ent.ThreadQuery:

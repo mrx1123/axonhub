@@ -1,4 +1,4 @@
-.PHONY: generate build backend frontend build-desktop cleanup-db \
+.PHONY: generate build backend frontend build-backend-amd64 build-backend-arm64 build-desktop cleanup-db \
 	test-backend-all \
 	e2e-test e2e-backend-start e2e-backend-stop e2e-backend-status e2e-backend-restart e2e-backend-clean \
 	migration-test migration-test-all migration-test-all-dbs \
@@ -17,11 +17,25 @@ generate-openapi:
 	cd internal/server/gql/openapi && go generate
 	@echo "Generation completed!"
 
+# Static builds are the default for every target architecture (amd64/arm64).
+CGO_ENABLED ?= 0
+
 # Build the backend application
 build-backend:
-	@echo "Building axonhub backend..."
-	go build -ldflags "-s -w" -tags=nomsgpack -o axonhub ./cmd/axonhub
+	@echo "Building axonhub backend (static, CGO_ENABLED=$(CGO_ENABLED))..."
+	CGO_ENABLED=$(CGO_ENABLED) ./scripts/build-binary.sh axonhub
 	@echo "Backend build completed!"
+
+# Cross-compile static backend binaries for the production architectures.
+build-backend-amd64:
+	@echo "Building static axonhub backend for linux/amd64..."
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 ./scripts/build-binary.sh axonhub-linux-amd64
+	@echo "linux/amd64 static backend build completed!"
+
+build-backend-arm64:
+	@echo "Building static axonhub backend for linux/arm64..."
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 ./scripts/build-binary.sh axonhub-linux-arm64
+	@echo "linux/arm64 static backend build completed!"
 
 # Build the frontend application
 build-frontend:

@@ -295,16 +295,9 @@ func newManager(params ManagerParams, cfg managerConfig) (*Manager, error) {
 		manager.memCounters = newMemoryCounters()
 	}
 
-	watcherMode := cacheMode
-	if watcherMode == xcache.ModeTwoLevel {
-		watcherMode = watcher.ModeRedis
-	}
-	notifier, err := watcher.NewWatcherFromConfig[live.CacheEvent[struct{}]](watcher.Config{
-		Mode:  watcherMode,
-		Redis: params.Cache.Redis,
-	}, watcher.WatcherFromConfigOptions{
-		RedisChannel: pluginRedisChannel,
-		Buffer:       32,
+	notifier, err := watcher.NewWatcherFromConfig[live.CacheEvent[struct{}]](params.Cache.WatcherConfig(), watcher.WatcherFromConfigOptions{
+		Channel: pluginRedisChannel,
+		Buffer:  32,
 	})
 	if err != nil {
 		manager.closeRedis()

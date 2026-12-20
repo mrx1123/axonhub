@@ -10,6 +10,7 @@ import (
 
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
+	"github.com/looplj/axonhub/internal/ent/instancechannelproxy"
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/pkg/xerrors"
@@ -346,9 +347,24 @@ func (svc *ChannelService) BulkDeleteChannels(ctx context.Context, ids []int) er
 		return nil
 	}
 
-	deleted, err := svc.entFromContext(ctx).Channel.Delete().Where(channel.IDIn(ids...)).Exec(ctx)
+	var deleted int
+	err := svc.RunInTransaction(ctx, func(txCtx context.Context) error {
+		client := svc.entFromContext(txCtx)
+		if _, err := client.InstanceChannelProxy.Delete().
+			Where(instancechannelproxy.ChannelIDIn(ids...)).
+			Exec(txCtx); err != nil {
+			return fmt.Errorf("failed to delete channel instance proxies: %w", err)
+		}
+		count, err := client.Channel.Delete().Where(channel.IDIn(ids...)).Exec(txCtx)
+		if err != nil {
+			return fmt.Errorf("failed to bulk delete channels: %w", err)
+		}
+		deleted = count
+
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("failed to bulk delete channels: %w", err)
+		return err
 	}
 
 	for _, id := range ids {

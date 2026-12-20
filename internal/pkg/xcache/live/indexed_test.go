@@ -42,10 +42,14 @@ func TestIndexedCache_GetWithAutoLoad(t *testing.T) {
 	})
 	defer cache.Stop()
 
-	// Get triggers auto-load
+	// A cold Get returns immediately and warms the entry in the background.
 	v, err := cache.Get(context.Background(), "key1")
-	assert.NoError(t, err)
-	assert.Equal(t, "loaded-key1", v.Value)
+	assert.ErrorIs(t, err, ErrKeyNotFound)
+	assert.Zero(t, v)
+	require.Eventually(t, func() bool {
+		v, err := cache.Get(context.Background(), "key1")
+		return err == nil && v != nil && v.Value == "loaded-key1"
+	}, time.Second, 10*time.Millisecond)
 	assert.Equal(t, int32(1), atomic.LoadInt32(&loadCount))
 
 	// Second get should hit cache
@@ -54,10 +58,12 @@ func TestIndexedCache_GetWithAutoLoad(t *testing.T) {
 	assert.Equal(t, "loaded-key1", v.Value)
 	assert.Equal(t, int32(1), atomic.LoadInt32(&loadCount)) // no additional load
 
-	// Not found case - should cache negative result
+	// Not found case - cold Get returns not found while caching negative result
 	_, err = cache.Get(context.Background(), "notfound")
 	assert.ErrorIs(t, err, ErrKeyNotFound)
-	assert.Equal(t, int32(2), atomic.LoadInt32(&loadCount))
+	require.Eventually(t, func() bool {
+		return atomic.LoadInt32(&loadCount) == 2
+	}, time.Second, 10*time.Millisecond)
 
 	// Second not found should hit negative cache, no additional load
 	_, err = cache.Get(context.Background(), "notfound")
@@ -83,11 +89,12 @@ func TestIndexedCache_GetCached(t *testing.T) {
 	_, ok := cache.GetCached("key1")
 	assert.False(t, ok)
 
-	// After Get, GetCached should work
-	cache.Get(context.Background(), "key1")
-	v, ok := cache.GetCached("key1")
-	assert.True(t, ok)
-	assert.Equal(t, "loaded", v.Value)
+	// A cold Get warms the entry asynchronously; GetCached observes it once loaded.
+	_, _ = cache.Get(context.Background(), "key1")
+	require.Eventually(t, func() bool {
+		v, ok := cache.GetCached("key1")
+		return ok && v.Value == "loaded"
+	}, time.Second, 10*time.Millisecond)
 }
 
 func TestIndexedCache_Invalidate(t *testing.T) {
@@ -108,8 +115,12 @@ func TestIndexedCache_Invalidate(t *testing.T) {
 	defer cache.Stop()
 
 	// Initial load
-	v, _ := cache.Get(context.Background(), "key1")
-	assert.Equal(t, "v1", v.Value)
+	_, err := cache.Get(context.Background(), "key1")
+	assert.ErrorIs(t, err, ErrKeyNotFound)
+	require.Eventually(t, func() bool {
+		v, ok := cache.GetCached("key1")
+		return ok && v.Value == "v1"
+	}, time.Second, 10*time.Millisecond)
 
 	// Invalidate
 	cache.Invalidate("key1")
@@ -118,9 +129,14 @@ func TestIndexedCache_Invalidate(t *testing.T) {
 	_, ok := cache.GetCached("key1")
 	assert.False(t, ok)
 
-	// Next Get triggers reload
-	v, _ = cache.Get(context.Background(), "key1")
-	assert.Equal(t, "v2", v.Value)
+	// Next Get returns a local miss and triggers reload; the fresh value appears
+	// after the background load completes.
+	_, err = cache.Get(context.Background(), "key1")
+	assert.ErrorIs(t, err, ErrKeyNotFound)
+	require.Eventually(t, func() bool {
+		v, ok := cache.GetCached("key1")
+		return ok && v.Value == "v2"
+	}, time.Second, 10*time.Millisecond)
 	assert.Equal(t, int32(2), atomic.LoadInt32(&loadCount))
 }
 
@@ -142,8 +158,12 @@ func TestIndexedCache_Reload(t *testing.T) {
 	defer cache.Stop()
 
 	// Initial load
-	v, _ := cache.Get(context.Background(), "key1")
-	assert.Equal(t, "v1", v.Value)
+	_, err := cache.Get(context.Background(), "key1")
+	assert.ErrorIs(t, err, ErrKeyNotFound)
+	require.Eventually(t, func() bool {
+		v, ok := cache.GetCached("key1")
+		return ok && v.Value == "v1"
+	}, time.Second, 10*time.Millisecond)
 
 	// Reload forces fresh load
 	v, err := cache.Reload(context.Background(), "key1")
@@ -172,6 +192,57 @@ func TestIndexedCache_Set(t *testing.T) {
 	v, ok := cache.GetCached("key1")
 	assert.True(t, ok)
 	assert.Equal(t, "manual", v.Value)
+}
+
+func TestIndexedCache_SetSupersedesInFlightLoad(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		loadValue *testItem
+		loadErr   error
+	}{
+		{name: "stale value", loadValue: &testItem{Key: "key1", Value: "stale"}},
+		{name: "stale negative cache", loadErr: ErrKeyNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := make(chan struct{})
+			release := make(chan struct{})
+			cache := NewIndexedCache(IndexedOptions[string, *testItem]{
+				Name:            "test_set_inflight_" + tc.name,
+				KeyFunc:         func(v *testItem) string { return v.Key },
+				RefreshInterval: time.Hour,
+				LoadOneFunc: func(ctx context.Context, key string) (*testItem, error) {
+					close(started)
+					<-release
+					return tc.loadValue, tc.loadErr
+				},
+				LoadSinceFunc: func(ctx context.Context, since time.Time) ([]*testItem, time.Time, error) {
+					return nil, time.Now(), nil
+				},
+			})
+			defer cache.Stop()
+
+			loadDone := make(chan error, 1)
+			go func() {
+				_, err := cache.loadOne(context.Background(), "key1")
+				loadDone <- err
+			}()
+			<-started
+
+			// A committed mutation writes the fresh row while the old load is
+			// still in flight; the stale load must not publish its result.
+			cache.Set("key1", &testItem{Key: "key1", Value: "fresh"})
+			close(release)
+			if tc.loadErr != nil {
+				require.ErrorIs(t, <-loadDone, tc.loadErr)
+			} else {
+				require.NoError(t, <-loadDone)
+			}
+
+			v, ok := cache.GetCached("key1")
+			require.True(t, ok)
+			require.Equal(t, "fresh", v.Value)
+		})
+	}
 }
 
 func TestIndexedCache_SingleFlight(t *testing.T) {
@@ -209,6 +280,10 @@ func TestIndexedCache_SingleFlight(t *testing.T) {
 	}
 
 	// Should only load once due to singleflight
+	require.Eventually(t, func() bool {
+		return atomic.LoadInt32(&loadCount) == 1
+	}, time.Second, 10*time.Millisecond)
+	time.Sleep(150 * time.Millisecond)
 	assert.Equal(t, int32(1), atomic.LoadInt32(&loadCount))
 }
 
@@ -340,9 +415,13 @@ func TestIndexedCache_DeletedFuncOnLoadOne(t *testing.T) {
 	})
 	defer cache.Stop()
 
-	// LoadOne returns deleted item, should not be cached
+	// LoadOne returns a deleted item, should not be cached after the background load.
 	_, err := cache.Get(context.Background(), "key1")
 	assert.Error(t, err)
+	require.Eventually(t, func() bool {
+		_, ok := cache.GetCached("key1")
+		return !ok
+	}, time.Second, 10*time.Millisecond)
 	assert.Equal(t, 0, cache.Len())
 }
 
@@ -393,14 +472,18 @@ func TestIndexedCache_TTL(t *testing.T) {
 	// Wait for expiration
 	time.Sleep(150 * time.Millisecond)
 
-	// Should be expired
+	// GetCached reports expired items as unavailable without deleting them.
 	_, ok = cache.GetCached("key1")
 	assert.False(t, ok)
 
-	// Get should trigger reload
+	// Get serves the stale value immediately and refreshes in the background.
 	v, err := cache.Get(context.Background(), "key1")
 	assert.NoError(t, err)
-	assert.Equal(t, "loaded", v.Value)
+	assert.Equal(t, "v1", v.Value)
+	require.Eventually(t, func() bool {
+		v, ok := cache.GetCached("key1")
+		return ok && v.Value == "loaded"
+	}, time.Second, 10*time.Millisecond)
 }
 
 func TestIndexedCache_TTLWithLoadOne(t *testing.T) {
@@ -421,14 +504,17 @@ func TestIndexedCache_TTLWithLoadOne(t *testing.T) {
 	})
 	defer cache.Stop()
 
-	// First Get triggers load
-	v, err := cache.Get(context.Background(), "key1")
-	assert.NoError(t, err)
-	assert.Equal(t, "loaded-key1", v.Value)
+	// First Get returns a local miss and triggers background load
+	_, err := cache.Get(context.Background(), "key1")
+	assert.ErrorIs(t, err, ErrKeyNotFound)
+	require.Eventually(t, func() bool {
+		v, ok := cache.GetCached("key1")
+		return ok && v.Value == "loaded-key1"
+	}, time.Second, 10*time.Millisecond)
 	assert.Equal(t, int32(1), atomic.LoadInt32(&loadCount))
 
 	// Second Get hits cache
-	v, err = cache.Get(context.Background(), "key1")
+	v, err := cache.Get(context.Background(), "key1")
 	assert.NoError(t, err)
 	assert.Equal(t, "loaded-key1", v.Value)
 	assert.Equal(t, int32(1), atomic.LoadInt32(&loadCount))
@@ -436,11 +522,13 @@ func TestIndexedCache_TTLWithLoadOne(t *testing.T) {
 	// Wait for expiration
 	time.Sleep(150 * time.Millisecond)
 
-	// Get should trigger reload after expiration
+	// Get serves the stale value immediately and triggers a background reload.
 	v, err = cache.Get(context.Background(), "key1")
 	assert.NoError(t, err)
 	assert.Equal(t, "loaded-key1", v.Value)
-	assert.Equal(t, int32(2), atomic.LoadInt32(&loadCount))
+	require.Eventually(t, func() bool {
+		return atomic.LoadInt32(&loadCount) == 2
+	}, time.Second, 10*time.Millisecond)
 }
 
 func TestIndexedCache_WatcherTriggersIncrementalRefresh(t *testing.T) {
@@ -500,8 +588,10 @@ func TestIndexedCache_WatcherInvalidateKeys(t *testing.T) {
 	defer cache.Stop()
 
 	_, _ = cache.Get(context.Background(), "key1")
-	_, ok := cache.GetCached("key1")
-	require.True(t, ok)
+	require.Eventually(t, func() bool {
+		_, ok := cache.GetCached("key1")
+		return ok
+	}, time.Second, 10*time.Millisecond)
 
 	require.NoError(t, w.Notify(context.Background(), NewInvalidateKeysEvent("key1")))
 	require.Eventually(t, func() bool {
@@ -531,8 +621,11 @@ func TestIndexedCache_WatcherReloadKeys(t *testing.T) {
 	})
 	defer cache.Stop()
 
-	v, _ := cache.Get(context.Background(), "key1")
-	require.Equal(t, "v1", v.Value)
+	_, _ = cache.Get(context.Background(), "key1")
+	require.Eventually(t, func() bool {
+		v, ok := cache.GetCached("key1")
+		return ok && v.Value == "v1"
+	}, time.Second, 10*time.Millisecond)
 
 	require.NoError(t, w.Notify(context.Background(), NewReloadKeysEvent("key1")))
 	require.Eventually(t, func() bool {
@@ -672,10 +765,14 @@ func TestIndexedCache_NegativeCacheWithTTL(t *testing.T) {
 	})
 	defer cache.Stop()
 
-	// First request - should load and cache negative result
+	// First request - returns a miss and loads/caches the negative result in background
 	_, err := cache.Get(context.Background(), "notfound")
 	assert.ErrorIs(t, err, ErrKeyNotFound)
-	assert.Equal(t, int32(1), atomic.LoadInt32(&loadCount))
+	require.Eventually(t, func() bool {
+		return atomic.LoadInt32(&loadCount) == 1
+	}, time.Second, 10*time.Millisecond)
+	// Give the background load a moment to store the negative cache entry.
+	time.Sleep(20 * time.Millisecond)
 
 	// Second request - should hit negative cache
 	_, err = cache.Get(context.Background(), "notfound")
@@ -685,15 +782,18 @@ func TestIndexedCache_NegativeCacheWithTTL(t *testing.T) {
 	// Wait for negative TTL expiration
 	time.Sleep(6 * time.Second)
 
-	// Third request - should reload after expiration
+	// Third request serves the stale miss and refreshes in the background.
 	_, err = cache.Get(context.Background(), "notfound")
 	assert.ErrorIs(t, err, ErrKeyNotFound)
-	assert.Equal(t, int32(2), atomic.LoadInt32(&loadCount))
+	require.Eventually(t, func() bool {
+		return atomic.LoadInt32(&loadCount) == 2
+	}, time.Second, 10*time.Millisecond)
 }
 
 func TestIndexedCache_InvalidateDuringLoadDoesNotRepublish(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
+	finished := make(chan struct{})
 	var loads atomic.Int32
 
 	cache := NewIndexedCache(IndexedOptions[string, *testItem]{
@@ -704,6 +804,7 @@ func TestIndexedCache_InvalidateDuringLoadDoesNotRepublish(t *testing.T) {
 			if loads.Add(1) == 1 {
 				close(started)
 				<-release
+				close(finished)
 
 				return nil, ErrKeyNotFound
 			}
@@ -716,24 +817,24 @@ func TestIndexedCache_InvalidateDuringLoadDoesNotRepublish(t *testing.T) {
 	})
 	defer cache.Stop()
 
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, err := cache.Get(context.Background(), "k")
-		assert.ErrorIs(t, err, ErrKeyNotFound)
-	}()
+	_, err := cache.Get(context.Background(), "k")
+	assert.ErrorIs(t, err, ErrKeyNotFound)
 
 	<-started
 	cache.Invalidate("k")
 	close(release)
-	<-done
+	<-finished
+	time.Sleep(20 * time.Millisecond)
 
 	_, found := cache.GetCached("k")
 	require.False(t, found, "in-flight miss must not become a negative cache entry after invalidation")
 
-	item, err := cache.Get(context.Background(), "k")
-	require.NoError(t, err)
-	require.Equal(t, "created", item.Value)
+	_, err = cache.Get(context.Background(), "k")
+	require.ErrorIs(t, err, ErrKeyNotFound)
+	require.Eventually(t, func() bool {
+		item, ok := cache.GetCached("k")
+		return ok && item.Value == "created"
+	}, time.Second, 10*time.Millisecond)
 	require.Equal(t, int32(2), loads.Load())
 }
 
@@ -784,6 +885,7 @@ func TestIndexedCache_InvalidateDuringRefreshDoesNotRepublish(t *testing.T) {
 func TestIndexedCache_GetAfterInvalidateDoesNotJoinInFlightLoad(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
+	finished := make(chan struct{})
 
 	var loads atomic.Int32
 
@@ -795,6 +897,7 @@ func TestIndexedCache_GetAfterInvalidateDoesNotJoinInFlightLoad(t *testing.T) {
 			if loads.Add(1) == 1 {
 				close(started)
 				<-release
+				close(finished)
 
 				return &testItem{Key: "k", Value: "stale"}, nil
 			}
@@ -807,23 +910,23 @@ func TestIndexedCache_GetAfterInvalidateDoesNotJoinInFlightLoad(t *testing.T) {
 	})
 	defer cache.Stop()
 
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-
-		_, _ = cache.Get(context.Background(), "k")
-	}()
-
+	_, err := cache.Get(context.Background(), "k")
+	require.ErrorIs(t, err, ErrKeyNotFound)
 	<-started
 	cache.Invalidate("k")
 
-	// The first load is still blocked; a reader arriving now must not share it.
-	item, err := cache.Get(context.Background(), "k")
-	require.NoError(t, err)
-	require.Equal(t, "fresh", item.Value)
+	// The first load is still blocked; a reader arriving now must start its own
+	// background load instead of sharing the stale one.
+	_, err = cache.Get(context.Background(), "k")
+	require.ErrorIs(t, err, ErrKeyNotFound)
+	require.Eventually(t, func() bool {
+		item, ok := cache.GetCached("k")
+		return ok && item.Value == "fresh"
+	}, time.Second, 10*time.Millisecond)
 
 	close(release)
-	<-done
+	<-finished
+	time.Sleep(20 * time.Millisecond)
 
 	item, found := cache.GetCached("k")
 	require.True(t, found)

@@ -112,6 +112,15 @@ func (Request) Fields() []ent.Field {
 		field.String("external_id").
 			Optional().
 			MaxLen(512),
+		// WriteBehindKey identifies a request created by write-behind before its
+		// database row exists. It is local to the instance spool and never exposed.
+		field.String("write_behind_key").
+			Optional().
+			Nillable().
+			Unique().
+			MaxLen(64).
+			Annotations(entgql.Skip()).
+			Comment("Local write-behind idempotency key; null for synchronous writes"),
 		// The status of the request.
 		field.Enum("status").Values("pending", "processing", "completed", "failed", "canceled"),
 		// Whether the request is a streaming request

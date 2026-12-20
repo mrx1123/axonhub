@@ -95,6 +95,11 @@ func ExternalID(v string) predicate.RequestExecution {
 	return predicate.RequestExecution(sql.FieldEQ(FieldExternalID, v))
 }
 
+// WriteBehindKey applies equality check predicate on the "write_behind_key" field. It's identical to WriteBehindKeyEQ.
+func WriteBehindKey(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldEQ(FieldWriteBehindKey, v))
+}
+
 // ModelID applies equality check predicate on the "model_id" field. It's identical to ModelIDEQ.
 func ModelID(v string) predicate.RequestExecution {
 	return predicate.RequestExecution(sql.FieldEQ(FieldModelID, v))
@@ -488,6 +493,81 @@ func ExternalIDEqualFold(v string) predicate.RequestExecution {
 // ExternalIDContainsFold applies the ContainsFold predicate on the "external_id" field.
 func ExternalIDContainsFold(v string) predicate.RequestExecution {
 	return predicate.RequestExecution(sql.FieldContainsFold(FieldExternalID, v))
+}
+
+// WriteBehindKeyEQ applies the EQ predicate on the "write_behind_key" field.
+func WriteBehindKeyEQ(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldEQ(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyNEQ applies the NEQ predicate on the "write_behind_key" field.
+func WriteBehindKeyNEQ(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldNEQ(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyIn applies the In predicate on the "write_behind_key" field.
+func WriteBehindKeyIn(vs ...string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldIn(FieldWriteBehindKey, vs...))
+}
+
+// WriteBehindKeyNotIn applies the NotIn predicate on the "write_behind_key" field.
+func WriteBehindKeyNotIn(vs ...string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldNotIn(FieldWriteBehindKey, vs...))
+}
+
+// WriteBehindKeyGT applies the GT predicate on the "write_behind_key" field.
+func WriteBehindKeyGT(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldGT(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyGTE applies the GTE predicate on the "write_behind_key" field.
+func WriteBehindKeyGTE(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldGTE(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyLT applies the LT predicate on the "write_behind_key" field.
+func WriteBehindKeyLT(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldLT(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyLTE applies the LTE predicate on the "write_behind_key" field.
+func WriteBehindKeyLTE(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldLTE(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyContains applies the Contains predicate on the "write_behind_key" field.
+func WriteBehindKeyContains(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldContains(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyHasPrefix applies the HasPrefix predicate on the "write_behind_key" field.
+func WriteBehindKeyHasPrefix(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldHasPrefix(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyHasSuffix applies the HasSuffix predicate on the "write_behind_key" field.
+func WriteBehindKeyHasSuffix(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldHasSuffix(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyIsNil applies the IsNil predicate on the "write_behind_key" field.
+func WriteBehindKeyIsNil() predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldIsNull(FieldWriteBehindKey))
+}
+
+// WriteBehindKeyNotNil applies the NotNil predicate on the "write_behind_key" field.
+func WriteBehindKeyNotNil() predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldNotNull(FieldWriteBehindKey))
+}
+
+// WriteBehindKeyEqualFold applies the EqualFold predicate on the "write_behind_key" field.
+func WriteBehindKeyEqualFold(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldEqualFold(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyContainsFold applies the ContainsFold predicate on the "write_behind_key" field.
+func WriteBehindKeyContainsFold(v string) predicate.RequestExecution {
+	return predicate.RequestExecution(sql.FieldContainsFold(FieldWriteBehindKey, v))
 }
 
 // ModelIDEQ applies the EQ predicate on the "model_id" field.

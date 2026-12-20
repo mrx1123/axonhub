@@ -18,6 +18,7 @@ import (
 
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/metrics"
+	"github.com/looplj/axonhub/internal/pkg/watcher"
 	"github.com/looplj/axonhub/internal/pkg/xcache"
 	"github.com/looplj/axonhub/internal/server"
 	"github.com/looplj/axonhub/internal/server/biz"
@@ -25,20 +26,24 @@ import (
 	"github.com/looplj/axonhub/internal/server/gc"
 )
 
+const maxInstanceIDLength = 128
+
 type Config struct {
 	fx.Out `yaml:"-" json:"-"`
 
-	DB               db.Config           `conf:"db" yaml:"db" json:"db"`
-	Log              log.Config          `conf:"log" yaml:"log" json:"log"`
-	APIServer        server.Config       `conf:"server" yaml:"server" json:"server"`
-	Metrics          metrics.Config      `conf:"metrics" yaml:"metrics" json:"metrics"`
-	GC               gc.Config           `conf:"gc" yaml:"gc" json:"gc"`
-	Cache            xcache.Config       `conf:"cache" yaml:"cache" json:"cache"`
-	ProviderQuota    providerQuotaConfig `conf:"provider_quota" yaml:"provider_quota" json:"provider_quota"`
-	OIDC             biz.OIDCConfig      `conf:"oidc" yaml:"oidc" json:"oidc"`
-	DisableSSLVerify bool                `name:"disable_ssl_verify" yaml:"-" json:"-"`
-	AllowNoAuth      bool                `name:"allow_no_auth" yaml:"-" json:"-"`
-	APIKeyPrefix     string              `name:"api_key_prefix" yaml:"-" json:"-"`
+	DB               db.Config             `conf:"db" yaml:"db" json:"db"`
+	Log              log.Config            `conf:"log" yaml:"log" json:"log"`
+	APIServer        server.Config         `conf:"server" yaml:"server" json:"server"`
+	Metrics          metrics.Config        `conf:"metrics" yaml:"metrics" json:"metrics"`
+	GC               gc.Config             `conf:"gc" yaml:"gc" json:"gc"`
+	Cache            xcache.Config         `conf:"cache" yaml:"cache" json:"cache"`
+	Instance         biz.InstanceConfig    `conf:"instance" yaml:"instance" json:"instance"`
+	WriteBehind      biz.WriteBehindConfig `conf:"write_behind" yaml:"write_behind" json:"write_behind"`
+	ProviderQuota    providerQuotaConfig   `conf:"provider_quota" yaml:"provider_quota" json:"provider_quota"`
+	OIDC             biz.OIDCConfig        `conf:"oidc" yaml:"oidc" json:"oidc"`
+	DisableSSLVerify bool                  `name:"disable_ssl_verify" yaml:"-" json:"-"`
+	AllowNoAuth      bool                  `name:"allow_no_auth" yaml:"-" json:"-"`
+	APIKeyPrefix     string                `name:"api_key_prefix" yaml:"-" json:"-"`
 }
 
 type providerQuotaConfig struct {
@@ -125,6 +130,10 @@ func loadConfig(configFile string) (Config, string, error) {
 		// Config file not found, use defaults and environment variables
 	}
 
+	if v.IsSet("proxy") {
+		log.Warn(context.Background(), "Config `proxy` is no longer supported and is ignored; configure channel proxies in the web UI (per-instance overrides require instance.id)")
+	}
+
 	cfg, err := unmarshal(v)
 	if err != nil {
 		return Config{}, "", err
@@ -160,6 +169,20 @@ func unmarshal(v *viper.Viper) (Config, error) {
 		dc.TagName = "conf"
 	}); err != nil {
 		return Config{}, fmt.Errorf("failed to unmarshal config: %w", err)
+	}
+
+	switch config.Cache.Watcher.Mode {
+	case "", watcher.ModeMemory, watcher.ModeRedis, watcher.ModePostgres:
+	default:
+		return Config{}, fmt.Errorf("cache.watcher.mode must be memory, redis, or postgres")
+	}
+	if config.Cache.Watcher.Mode == watcher.ModePostgres && config.Cache.Watcher.Postgres.DSN == "" {
+		if isPostgresDialect(config.DB.Dialect) {
+			// Reuse the configured primary database when it is PostgreSQL.
+			config.Cache.Watcher.Postgres.DSN = config.DB.DSN
+		} else {
+			return Config{}, fmt.Errorf("cache.watcher.mode=postgres requires db.dialect=postgres or cache.watcher.postgres.dsn")
+		}
 	}
 
 	if err := config.APIServer.Realtime.Validate(); err != nil {
@@ -200,6 +223,12 @@ func unmarshal(v *viper.Viper) (Config, error) {
 	} else if cfg.TranscriptCharBudget < 1 || cfg.TranscriptCharBudget > 1000000 {
 		return Config{}, fmt.Errorf("server.safeguards.transcript_char_budget must be between 1 and 1000000")
 	}
+
+	config.Instance.ID = strings.TrimSpace(config.Instance.ID)
+	if len(config.Instance.ID) > maxInstanceIDLength {
+		return Config{}, fmt.Errorf("instance.id must be at most %d characters", maxInstanceIDLength)
+	}
+	config.Instance.ServerName = config.APIServer.Name
 
 	config.DisableSSLVerify = config.APIServer.DisableSSLVerify
 	config.AllowNoAuth = config.APIServer.API.Auth.AllowNoAuth
@@ -258,6 +287,15 @@ func customizedDecodeHook(srcType reflect.Type, dstType reflect.Type, data any) 
 
 	default:
 		return data, nil
+	}
+}
+
+func isPostgresDialect(dialect string) bool {
+	switch strings.ToLower(dialect) {
+	case "postgres", "pgx", "postgresdb", "pg", "postgresql":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -331,6 +369,14 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("server.api.auth.allow_no_auth", false)
 	v.SetDefault("server.api.auth.key_prefix", "ah")
 
+	// Request finalization write-behind defaults
+	v.SetDefault("write_behind.enabled", false)
+	v.SetDefault("write_behind.dir", "write-behind")
+	v.SetDefault("write_behind.workers", 4)
+	v.SetDefault("write_behind.retry_initial", "1s")
+	v.SetDefault("write_behind.retry_max", "1m")
+	v.SetDefault("write_behind.scan_interval", "1s")
+
 	// Database defaults
 	v.SetDefault("db.dialect", "sqlite3")
 	v.SetDefault("db.dsn", "file:axonhub.db?cache=shared&_fk=1&_pragma=journal_mode(WAL)")
@@ -401,6 +447,9 @@ func setDefaults(v *viper.Viper) {
 
 	// OIDC defaults
 	v.SetDefault("oidc.providers", []biz.OIDCProvider{})
+
+	// Instance identity defaults (empty disables per-instance channel proxy overrides)
+	v.SetDefault("instance.id", "")
 }
 
 // parseLogLevel converts a string log level to zapcore.Level.

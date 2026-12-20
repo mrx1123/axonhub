@@ -212,7 +212,7 @@ case "${1:-}" in
     if [ "$SHOULD_BUILD" = true ]; then
       echo "Building E2E backend..."
       cd "$PROJECT_ROOT"
-      go build -o "$BINARY_PATH" ./cmd/axonhub
+      CGO_ENABLED="${CGO_ENABLED:-0}" go build -o "$BINARY_PATH" ./cmd/axonhub
       cd "$SCRIPT_DIR"
     fi
     

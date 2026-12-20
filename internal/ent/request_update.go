@@ -167,6 +167,26 @@ func (_u *RequestUpdate) ClearExternalID() *RequestUpdate {
 	return _u
 }
 
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (_u *RequestUpdate) SetWriteBehindKey(v string) *RequestUpdate {
+	_u.mutation.SetWriteBehindKey(v)
+	return _u
+}
+
+// SetNillableWriteBehindKey sets the "write_behind_key" field if the given value is not nil.
+func (_u *RequestUpdate) SetNillableWriteBehindKey(v *string) *RequestUpdate {
+	if v != nil {
+		_u.SetWriteBehindKey(*v)
+	}
+	return _u
+}
+
+// ClearWriteBehindKey clears the value of the "write_behind_key" field.
+func (_u *RequestUpdate) ClearWriteBehindKey() *RequestUpdate {
+	_u.mutation.ClearWriteBehindKey()
+	return _u
+}
+
 // SetStatus sets the "status" field.
 func (_u *RequestUpdate) SetStatus(v request.Status) *RequestUpdate {
 	_u.mutation.SetStatus(v)
@@ -516,6 +536,11 @@ func (_u *RequestUpdate) check() error {
 			return &ValidationError{Name: "external_id", err: fmt.Errorf(`ent: validator failed for field "Request.external_id": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.WriteBehindKey(); ok {
+		if err := request.WriteBehindKeyValidator(v); err != nil {
+			return &ValidationError{Name: "write_behind_key", err: fmt.Errorf(`ent: validator failed for field "Request.write_behind_key": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.Status(); ok {
 		if err := request.StatusValidator(v); err != nil {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "Request.status": %w`, err)}
@@ -606,6 +631,12 @@ func (_u *RequestUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.ExternalIDCleared() {
 		_spec.ClearField(request.FieldExternalID, field.TypeString)
+	}
+	if value, ok := _u.mutation.WriteBehindKey(); ok {
+		_spec.SetField(request.FieldWriteBehindKey, field.TypeString, value)
+	}
+	if _u.mutation.WriteBehindKeyCleared() {
+		_spec.ClearField(request.FieldWriteBehindKey, field.TypeString)
 	}
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(request.FieldStatus, field.TypeEnum, value)
@@ -979,6 +1010,26 @@ func (_u *RequestUpdateOne) ClearExternalID() *RequestUpdateOne {
 	return _u
 }
 
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (_u *RequestUpdateOne) SetWriteBehindKey(v string) *RequestUpdateOne {
+	_u.mutation.SetWriteBehindKey(v)
+	return _u
+}
+
+// SetNillableWriteBehindKey sets the "write_behind_key" field if the given value is not nil.
+func (_u *RequestUpdateOne) SetNillableWriteBehindKey(v *string) *RequestUpdateOne {
+	if v != nil {
+		_u.SetWriteBehindKey(*v)
+	}
+	return _u
+}
+
+// ClearWriteBehindKey clears the value of the "write_behind_key" field.
+func (_u *RequestUpdateOne) ClearWriteBehindKey() *RequestUpdateOne {
+	_u.mutation.ClearWriteBehindKey()
+	return _u
+}
+
 // SetStatus sets the "status" field.
 func (_u *RequestUpdateOne) SetStatus(v request.Status) *RequestUpdateOne {
 	_u.mutation.SetStatus(v)
@@ -1341,6 +1392,11 @@ func (_u *RequestUpdateOne) check() error {
 			return &ValidationError{Name: "external_id", err: fmt.Errorf(`ent: validator failed for field "Request.external_id": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.WriteBehindKey(); ok {
+		if err := request.WriteBehindKeyValidator(v); err != nil {
+			return &ValidationError{Name: "write_behind_key", err: fmt.Errorf(`ent: validator failed for field "Request.write_behind_key": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.Status(); ok {
 		if err := request.StatusValidator(v); err != nil {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "Request.status": %w`, err)}
@@ -1448,6 +1504,12 @@ func (_u *RequestUpdateOne) sqlSave(ctx context.Context) (_node *Request, err er
 	}
 	if _u.mutation.ExternalIDCleared() {
 		_spec.ClearField(request.FieldExternalID, field.TypeString)
+	}
+	if value, ok := _u.mutation.WriteBehindKey(); ok {
+		_spec.SetField(request.FieldWriteBehindKey, field.TypeString, value)
+	}
+	if _u.mutation.WriteBehindKeyCleared() {
+		_spec.ClearField(request.FieldWriteBehindKey, field.TypeString)
 	}
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(request.FieldStatus, field.TypeEnum, value)

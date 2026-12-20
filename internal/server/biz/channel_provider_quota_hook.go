@@ -48,6 +48,19 @@ func (svc *ProviderQuotaService) SetQuotaKeyReconciler(reconciler ChannelQuotaKe
 	svc.quotaKeyReconciler = reconciler
 }
 
+// SetChannelProxyResolver propagates the instance-local channel proxy resolver
+// to quota checkers that make outbound channel requests.
+func (svc *ProviderQuotaService) SetChannelProxyResolver(resolver provider_quota.ChannelProxyResolver) {
+	svc.channelProxyResolver = resolver
+	for _, checker := range svc.checkers {
+		if aware, ok := checker.(interface {
+			SetChannelProxyResolver(provider_quota.ChannelProxyResolver)
+		}); ok {
+			aware.SetChannelProxyResolver(resolver)
+		}
+	}
+}
+
 func (svc *ChannelService) invalidateProviderQuota(ctx context.Context, channelID int) {
 	if svc.providerQuotaInvalidator == nil {
 		return

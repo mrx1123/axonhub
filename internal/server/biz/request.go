@@ -45,6 +45,7 @@ type RequestService struct {
 	LiveStreamRegistry   *LiveStreamRegistry
 	previousChannelCache xcache.Cache[int]
 	metricClaims         *requestMetricClaims
+	writeBehind          *requestWriteBehind
 }
 
 // recordedMetricRequestsTTL bounds how long a claimed request ID is kept in
@@ -77,7 +78,38 @@ func NewRequestService(
 	dataStorageService *DataStorageService,
 	liveStreamRegistry *LiveStreamRegistry,
 ) *RequestService {
-	return &RequestService{
+	return NewRequestServiceWithWriteBehind(
+		ent, cacheConfig, systemService, usageLogService, dataStorageService, liveStreamRegistry, WriteBehindConfig{},
+	)
+}
+
+// NewRequestServiceWithWriteBehind is the fx constructor; tests and embedded
+// callers use NewRequestService, which leaves write-behind disabled.
+func NewRequestServiceWithWriteBehind(
+	ent *ent.Client,
+	cacheConfig xcache.Config,
+	systemService *SystemService,
+	usageLogService *UsageLogService,
+	dataStorageService *DataStorageService,
+	liveStreamRegistry *LiveStreamRegistry,
+	writeBehind WriteBehindConfig,
+) *RequestService {
+	// The previous-channel affinity cache is request-path routing state, not
+	// shared configuration. In two-level (or redis) mode a chain cache would
+	// synchronously write the trace/thread keys to the Redis layer on every
+	// AssignRequestChannel, and read Redis on the first request of a trace:
+	// on a node whose Redis is remote that adds one network RTT per operation
+	// before the first upstream token. Keep the affinity cache node-local even
+	// when the process-wide cache mode is two-level; cross-node trace affinity
+	// is traded away, which only softens channel stickiness for traces that
+	// switch nodes mid-session. Cache invalidation is not affected: this cache
+	// never subscribed to the watcher and only ever expired by TTL.
+	affinityCacheConfig := xcache.Config{
+		Mode:   xcache.ModeMemory,
+		Memory: cacheConfig.Memory,
+	}
+
+	svc := &RequestService{
 		AbstractService: &AbstractService{
 			db: ent,
 		},
@@ -85,9 +117,11 @@ func NewRequestService(
 		UsageLogService:      usageLogService,
 		DataStorageService:   dataStorageService,
 		LiveStreamRegistry:   liveStreamRegistry,
-		previousChannelCache: xcache.NewFromConfig[int](cacheConfig),
+		previousChannelCache: xcache.NewFromConfig[int](affinityCacheConfig),
 		metricClaims:         newRequestMetricClaims(),
 	}
+	svc.writeBehind = newRequestWriteBehind(svc, writeBehind)
+	return svc
 }
 
 // shouldUseExternalStorage checks if data should be saved to external storage.
@@ -439,6 +473,103 @@ func (s *RequestService) CreateRequest(
 		// replacing surrogates here would drift from the hot session on restore.
 		chunked = PrepareChunkedRequestBody(stripJSONNul(requestBodyBytes))
 	}
+
+	dataStorageID := 0
+	if dataStorage != nil {
+		dataStorageID = dataStorage.ID
+	}
+
+	fallbackWriteBehindKey := ""
+	if s.writeBehindEnabled() {
+		now := time.Now()
+		source := contexts.GetSourceOrDefault(ctx, request.SourceAPI)
+		apiKeyID := 0
+		if apiKey, ok := contexts.GetAPIKey(ctx); ok && apiKey != nil {
+			apiKeyID = apiKey.ID
+		}
+		var userID *int
+		if source == request.SourcePlayground {
+			if user, ok := contexts.GetUser(ctx); ok && user != nil {
+				id := user.ID
+				userID = &id
+			}
+		}
+		traceExternalID := ""
+		if trace, ok := contexts.GetTrace(ctx); ok && trace != nil {
+			traceExternalID = trace.TraceID
+		}
+		threadExternalID := ""
+		if thread, ok := contexts.GetThread(ctx); ok && thread != nil {
+			threadExternalID = thread.ThreadID
+		}
+		syntheticBody := objects.JSONRawMessage("{}")
+		requestBodyChunked := false
+		if useExternalStorage {
+			syntheticBody = objects.JSONRawMessage("{}")
+		} else if chunked != nil {
+			syntheticBody = chunked.Manifest
+			requestBodyChunked = true
+		} else {
+			syntheticBody = sanitizeJSONForStorage(requestBodyBytes)
+		}
+
+		key := newWriteBehindKey()
+		fallbackWriteBehindKey = key
+		requestID := s.writeBehind.nextVirtualID()
+		req := &ent.Request{
+			ID:                 requestID,
+			CreatedAt:          now,
+			UpdatedAt:          now,
+			APIKeyID:           apiKeyID,
+			UserID:             userID,
+			ProjectID:          projectID,
+			DataStorageID:      dataStorageID,
+			Source:             source,
+			ModelID:            llmRequest.Model,
+			ReasoningEffort:    llmRequest.ReasoningEffort,
+			Format:             string(format),
+			RequestHeaders:     requestHeadersBytes,
+			RequestBody:        syntheticBody,
+			RequestBodyChunked: requestBodyChunked,
+			Status:             request.StatusProcessing,
+			Stream:             isStream,
+		}
+		if httpRequest != nil {
+			req.ClientIP = httpRequest.ClientIP
+			req.UserAgent = httpRequest.UserAgent
+		}
+
+		task := &writeBehindStartRequest{
+			Key:                key,
+			CreatedAt:          now,
+			UpdatedAt:          now,
+			ProjectID:          projectID,
+			APIKeyID:           apiKeyID,
+			UserID:             userID,
+			ModelID:            llmRequest.Model,
+			Format:             string(format),
+			Source:             string(source),
+			Stream:             isStream,
+			RequestHeaders:     json.RawMessage(requestHeadersBytes),
+			RequestBody:        requestBodyBytes,
+			StoreRequestBody:   storeRequestBody,
+			DataStorageID:      dataStorageID,
+			UseExternalStorage: useExternalStorage,
+			TraceExternalID:    traceExternalID,
+			ThreadExternalID:   threadExternalID,
+			ClientIP:           req.ClientIP,
+			UserAgent:          req.UserAgent,
+			ReasoningEffort:    llmRequest.ReasoningEffort,
+		}
+		if err := s.writeBehind.enqueueStartRequest(task); err == nil {
+			s.writeBehind.rememberRequest(req.ID, key)
+			contexts.NotifyRequestRecord(ctx, req.ID)
+			return req, nil
+		} else {
+			log.Warn(ctx, "request write-behind: failed to enqueue request start; falling back to synchronous create", log.Cause(err))
+		}
+	}
+
 	var req *ent.Request
 	var traceID int
 	create := func(ctx context.Context) error {
@@ -473,6 +604,10 @@ func (s *RequestService) CreateRequest(
 
 		if dataStorage != nil {
 			mut = mut.SetDataStorageID(dataStorage.ID)
+		}
+
+		if fallbackWriteBehindKey != "" {
+			mut = mut.SetWriteBehindKey(fallbackWriteBehindKey)
 		}
 
 		if apiKey, ok := contexts.GetAPIKey(ctx); ok && apiKey != nil {
@@ -629,6 +764,86 @@ func (s *RequestService) CreateRequestExecution(
 		// Same reason as CreateRequest: the archive keeps legacy NUL-only cleanup.
 		chunked = PrepareChunkedRequestBody(stripJSONNul(requestBodyBytes))
 	}
+
+	if s.writeBehindEnabled() {
+		if requestKey := s.writeBehind.requestKey(request.ID); requestKey != "" {
+			now := time.Now()
+			reasoningEffort := extractOutboundReasoningEffort(channelRequest, format)
+			var apiKeySuffix *string
+			var apiKeyIndex *int
+			if apiKey, ok := contexts.GetChannelAPIKey(ctx); ok {
+				runes := []rune(apiKey)
+				if len(runes) > 4 {
+					suffix := string(runes[len(runes)-4:])
+					apiKeySuffix = &suffix
+				}
+				if allKeys := channel.Credentials.GetAllCredentialRefs(); len(allKeys) > 1 {
+					if idx := slices.Index(allKeys, apiKey); idx >= 0 {
+						index := idx + 1
+						apiKeyIndex = &index
+					}
+				}
+			}
+			syntheticBody := objects.JSONRawMessage(requestBodyForDB)
+			syntheticChunked := false
+			if chunked != nil {
+				syntheticBody = chunked.Manifest
+				syntheticChunked = true
+			}
+			key := newWriteBehindKey()
+			executionID := s.writeBehind.nextVirtualID()
+			execution := &ent.RequestExecution{
+				ID:                  executionID,
+				CreatedAt:           now,
+				UpdatedAt:           now,
+				ProjectID:           request.ProjectID,
+				RequestID:           request.ID,
+				ChannelID:           channel.ID,
+				ChannelAPIKeyIndex:  apiKeyIndex,
+				DataStorageID:       request.DataStorageID,
+				ModelID:             modelID,
+				Format:              string(format),
+				ReasoningEffort:     reasoningEffort,
+				ChannelAPIKeySuffix: apiKeySuffix,
+				RequestBody:         syntheticBody,
+				RequestBodyChunked:  syntheticChunked,
+				Status:              requestexecution.StatusProcessing,
+				Stream:              request.Stream,
+				RequestHeaders:      requestHeadersBytes,
+				RequestURL:          channelRequest.URL,
+				PassThroughApplied:  passThroughApplied,
+			}
+			task := &writeBehindStartExecution{
+				Key:                 key,
+				CreatedAt:           now,
+				UpdatedAt:           now,
+				ProjectID:           request.ProjectID,
+				RequestKey:          requestKey,
+				ChannelID:           channel.ID,
+				DataStorageID:       request.DataStorageID,
+				ModelID:             modelID,
+				Format:              string(format),
+				Stream:              request.Stream,
+				RequestHeaders:      json.RawMessage(requestHeadersBytes),
+				RequestBody:         requestBodyBytes,
+				StoreRequestBody:    storeRequestBody,
+				UseExternalStorage:  useExternalStorage,
+				ReasoningEffort:     reasoningEffort,
+				ChannelAPIKeySuffix: apiKeySuffix,
+				ChannelAPIKeyIndex:  apiKeyIndex,
+				RequestURL:          channelRequest.URL,
+				PassThroughApplied:  passThroughApplied,
+			}
+			if err := s.writeBehind.enqueueStartExecution(task); err == nil {
+				s.writeBehind.rememberExecution(execution.ID, key)
+				return execution, nil
+			} else {
+				log.Error(ctx, "request write-behind: failed to enqueue execution start", log.Cause(err))
+				return nil, err
+			}
+		}
+	}
+
 	var execution *ent.RequestExecution
 	create := func(ctx context.Context) error {
 		client := s.entFromContext(ctx)
@@ -858,7 +1073,38 @@ func (s *RequestService) recordDataStorage(ctx context.Context, dataStorageID in
 }
 
 // UpdateRequestFinalized persists a terminal response and its final request status.
+// With write-behind enabled the write is queued to a durable local spool and
+// applied after the response has been handed to the client.
 func (s *RequestService) UpdateRequestFinalized(
+	ctx context.Context,
+	req *ent.Request,
+	status request.Status,
+	externalId string,
+	responseBody any,
+	metrics *LatencyMetrics,
+	responseHeaders http.Header,
+	chunks ...*httpclient.StreamEvent,
+) error {
+	if s.writeBehindEnabled() {
+		storeResponseBody, storeChunks := true, true
+		if policy, err := s.SystemService.StoragePolicy(ctx); err == nil {
+			storeResponseBody = policy.StoreResponseBody
+			storeChunks = policy.StoreChunks
+		}
+		if err := s.writeBehind.enqueueFinalizeRequest(req, status, externalId, responseBody, metrics, responseHeaders, chunks, storeResponseBody, storeChunks); err == nil {
+			return nil
+		} else {
+			if s.writeBehind.requestKey(req.ID) != "" {
+				log.Error(ctx, "request write-behind: failed to enqueue request finalize for an async request", log.Cause(err))
+				return err
+			}
+			log.Warn(ctx, "request write-behind: failed to enqueue request finalize; falling back to synchronous write", log.Cause(err))
+		}
+	}
+	return s.updateRequestFinalizedSync(ctx, req, status, externalId, responseBody, metrics, responseHeaders, chunks...)
+}
+
+func (s *RequestService) updateRequestFinalizedSync(
 	ctx context.Context,
 	req *ent.Request,
 	status request.Status,
@@ -1068,6 +1314,34 @@ func (s *RequestService) UpdateRequestCompletedWithAudio(
 	metrics *LatencyMetrics,
 	responseHeaders http.Header,
 ) error {
+	if s.writeBehindEnabled() {
+		storeResponseBody := true
+		if policy, err := s.SystemService.StoragePolicy(ctx); err == nil {
+			storeResponseBody = policy.StoreResponseBody
+		}
+		if err := s.writeBehind.enqueueFinalizeRequestAudio(req, externalId, responseBody, audio, filename, metrics, responseHeaders, storeResponseBody); err == nil {
+			return nil
+		} else {
+			if s.writeBehind.requestKey(req.ID) != "" {
+				log.Error(ctx, "request write-behind: failed to enqueue audio request finalize for an async request", log.Cause(err))
+				return err
+			}
+			log.Warn(ctx, "request write-behind: failed to enqueue audio request finalize; falling back to synchronous write", log.Cause(err))
+		}
+	}
+	return s.updateRequestCompletedWithAudioSync(ctx, req, externalId, responseBody, audio, filename, metrics, responseHeaders)
+}
+
+func (s *RequestService) updateRequestCompletedWithAudioSync(
+	ctx context.Context,
+	req *ent.Request,
+	externalId string,
+	responseBody any,
+	audio []byte,
+	filename string,
+	metrics *LatencyMetrics,
+	responseHeaders http.Header,
+) error {
 	// Decide whether to store the final response body metadata.
 	storeResponseBody := true
 	if policy, err := s.SystemService.StoragePolicy(ctx); err == nil {
@@ -1229,7 +1503,39 @@ func (s *RequestService) UpdateRequestStatusExternalIDAndResponseBody(
 }
 
 // UpdateRequestExecutionFinalized persists a terminal response and its final execution status.
+// With write-behind enabled the write is queued to a durable local spool.
 func (s *RequestService) UpdateRequestExecutionFinalized(
+	ctx context.Context,
+	execution *ent.RequestExecution,
+	status requestexecution.Status,
+	errorMessage string,
+	externalId string,
+	responseBody any,
+	metrics *LatencyMetrics,
+	upstreamModelID string,
+	responseHeaders http.Header,
+	chunks ...*httpclient.StreamEvent,
+) error {
+	if s.writeBehindEnabled() {
+		storeResponseBody, storeChunks := true, true
+		if policy, err := s.SystemService.StoragePolicy(ctx); err == nil {
+			storeResponseBody = policy.StoreResponseBody
+			storeChunks = policy.StoreChunks
+		}
+		if err := s.writeBehind.enqueueFinalizeExecution(execution, status, errorMessage, externalId, responseBody, metrics, upstreamModelID, responseHeaders, chunks, storeResponseBody, storeChunks); err == nil {
+			return nil
+		} else {
+			if s.writeBehind.executionKey(execution.ID) != "" {
+				log.Error(ctx, "request write-behind: failed to enqueue execution finalize for an async execution", log.Cause(err))
+				return err
+			}
+			log.Warn(ctx, "request write-behind: failed to enqueue execution finalize; falling back to synchronous write", log.Cause(err))
+		}
+	}
+	return s.updateRequestExecutionFinalizedSync(ctx, execution, status, errorMessage, externalId, responseBody, metrics, upstreamModelID, responseHeaders, chunks...)
+}
+
+func (s *RequestService) updateRequestExecutionFinalizedSync(
 	ctx context.Context,
 	execution *ent.RequestExecution,
 	status requestexecution.Status,
@@ -2101,25 +2407,69 @@ func (s *RequestService) GetPreviousChannelIDByThread(ctx context.Context, threa
 	return 0, nil
 }
 
+// GetPreviousChannelIDByTraceKey retrieves trace affinity by the stable external
+// trace ID. Write-behind requests know that ID before their database rows exist.
+func (s *RequestService) GetPreviousChannelIDByTraceKey(ctx context.Context, traceID string) (int, error) {
+	if traceID == "" {
+		return 0, nil
+	}
+	if channelID, err := s.previousChannelCache.Get(ctx, buildPreviousTraceChannelKey(traceID)); err == nil {
+		return channelID, nil
+	}
+	return 0, nil
+}
+
+// GetPreviousChannelIDByThreadKey retrieves thread affinity by the stable external
+// thread ID. Write-behind requests know that ID before their database rows exist.
+func (s *RequestService) GetPreviousChannelIDByThreadKey(ctx context.Context, threadID string) (int, error) {
+	if threadID == "" {
+		return 0, nil
+	}
+	if channelID, err := s.previousChannelCache.Get(ctx, buildPreviousThreadChannelKey(threadID)); err == nil {
+		return channelID, nil
+	}
+	return 0, nil
+}
+
 func (s *RequestService) cachePreviousChannelForRequest(ctx context.Context, req *ent.Request) {
-	if req == nil || req.ChannelID == 0 || req.TraceID == 0 {
+	if req == nil || req.ChannelID == 0 {
 		return
 	}
 
-	s.setPreviousTraceChannelID(ctx, req.TraceID, req.ChannelID)
+	traceExternalID := ""
+	threadExternalID := ""
+	threadID := 0
+	if currentTrace, ok := contexts.GetTrace(ctx); ok && currentTrace != nil {
+		traceExternalID = currentTrace.TraceID
+		threadID = currentTrace.ThreadID
+	}
+	if currentThread, ok := contexts.GetThread(ctx); ok && currentThread != nil {
+		threadExternalID = currentThread.ThreadID
+	}
+
+	if traceExternalID != "" {
+		s.setPreviousTraceChannelKey(ctx, traceExternalID, req.ChannelID)
+	} else if req.TraceID != 0 {
+		s.setPreviousTraceChannelID(ctx, req.TraceID, req.ChannelID)
+	}
+
+	if threadExternalID != "" {
+		s.setPreviousThreadChannelKey(ctx, threadExternalID, req.ChannelID)
+		return
+	}
 
 	// A trace's thread is fixed when the trace is created, so the trace loaded
-	// for this request is authoritative.
-	threadID := 0
-	if currentTrace, ok := contexts.GetTrace(ctx); ok && currentTrace.ID == req.TraceID {
-		threadID = currentTrace.ThreadID
-	} else {
-		currentTrace, err := s.entFromContext(ctx).Trace.Get(ctx, req.TraceID)
-		if err != nil {
-			log.Warn(ctx, "failed to get trace for previous channel cache", log.Cause(err), log.Int("trace_id", req.TraceID))
-			return
+	// for this request is authoritative. Write-behind requests use the external
+	// thread ID above and never reach this database fallback.
+	if threadID == 0 && req.TraceID != 0 {
+		if currentTrace, ok := contexts.GetTrace(ctx); !ok || currentTrace == nil || currentTrace.ID != req.TraceID {
+			loaded, err := s.entFromContext(ctx).Trace.Get(ctx, req.TraceID)
+			if err != nil {
+				log.Warn(ctx, "failed to get trace for previous channel cache", log.Cause(err), log.Int("trace_id", req.TraceID))
+				return
+			}
+			threadID = loaded.ThreadID
 		}
-		threadID = currentTrace.ThreadID
 	}
 
 	if threadID != 0 {
@@ -2135,19 +2485,56 @@ func (s *RequestService) setPreviousThreadChannelID(ctx context.Context, threadI
 	s.setPreviousChannelCache(ctx, buildPreviousThreadChannelCacheKey(threadID), channelID, 30*time.Minute)
 }
 
+func (s *RequestService) setPreviousTraceChannelKey(ctx context.Context, traceID string, channelID int) {
+	s.setPreviousChannelCache(ctx, buildPreviousTraceChannelKey(traceID), channelID, 30*time.Minute)
+}
+
+func (s *RequestService) setPreviousThreadChannelKey(ctx context.Context, threadID string, channelID int) {
+	s.setPreviousChannelCache(ctx, buildPreviousThreadChannelKey(threadID), channelID, 30*time.Minute)
+}
+
+func (s *RequestService) deletePreviousTraceChannelKey(ctx context.Context, traceID string, channelID int) {
+	s.deletePreviousChannelIfMatches(ctx, buildPreviousTraceChannelKey(traceID), channelID)
+}
+
+func (s *RequestService) deletePreviousThreadChannelKey(ctx context.Context, threadID string, channelID int) {
+	s.deletePreviousChannelIfMatches(ctx, buildPreviousThreadChannelKey(threadID), channelID)
+}
+
 func (s *RequestService) setPreviousChannelCache(ctx context.Context, cacheKey string, channelID int, expiration time.Duration) {
 	_ = s.previousChannelCache.Set(ctx, cacheKey, channelID, store.WithExpiration(expiration))
 }
 
 func (s *RequestService) clearPreviousChannelForRequest(ctx context.Context, req *ent.Request) {
-	if req == nil || req.TraceID == 0 {
+	if req == nil {
 		return
 	}
 
-	s.deletePreviousTraceChannelID(ctx, req.TraceID, req.ChannelID)
+	traceExternalID := ""
+	threadExternalID := ""
+	if currentTrace, ok := contexts.GetTrace(ctx); ok && currentTrace != nil {
+		traceExternalID = currentTrace.TraceID
+	}
+	if currentThread, ok := contexts.GetThread(ctx); ok && currentThread != nil {
+		threadExternalID = currentThread.ThreadID
+	}
 
+	if traceExternalID != "" {
+		s.deletePreviousTraceChannelKey(ctx, traceExternalID, req.ChannelID)
+	} else if req.TraceID != 0 {
+		s.deletePreviousTraceChannelID(ctx, req.TraceID, req.ChannelID)
+	}
+
+	if threadExternalID != "" {
+		s.deletePreviousThreadChannelKey(ctx, threadExternalID, req.ChannelID)
+		return
+	}
+
+	if req.TraceID == 0 {
+		return
+	}
 	threadID := 0
-	if currentTrace, ok := contexts.GetTrace(ctx); ok && currentTrace.ID == req.TraceID {
+	if currentTrace, ok := contexts.GetTrace(ctx); ok && currentTrace != nil && currentTrace.ID == req.TraceID {
 		threadID = currentTrace.ThreadID
 	} else {
 		currentTrace, err := s.entFromContext(ctx).Trace.Get(ctx, req.TraceID)
@@ -2186,4 +2573,12 @@ func buildPreviousTraceChannelCacheKey(traceID int) string {
 
 func buildPreviousThreadChannelCacheKey(threadID int) string {
 	return fmt.Sprintf("axonhub:routing:previous-channel:v1:thread:%d", threadID)
+}
+
+func buildPreviousTraceChannelKey(traceID string) string {
+	return fmt.Sprintf("axonhub:routing:previous-channel:v2:trace:%s", traceID)
+}
+
+func buildPreviousThreadChannelKey(threadID string) string {
+	return fmt.Sprintf("axonhub:routing:previous-channel:v2:thread:%s", threadID)
 }

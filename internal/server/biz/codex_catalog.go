@@ -187,7 +187,7 @@ type codexCatalogOutboundEntry struct {
 const codexCatalogCredentialSaveTimeout = 5 * time.Second
 
 func (svc *ChannelService) codexCatalogOutbound(ctx context.Context, entity *ent.Channel) (*codex.OutboundTransformer, *httpclient.HttpClient, error) {
-	httpClient := svc.getHttpClient(entity.Settings)
+	httpClient := svc.getHttpClient(entity.ID, entity.Settings)
 	if !entity.Credentials.IsOAuth() {
 		source, err := svc.buildChannelWithOutbounds(entity)
 		if err != nil {

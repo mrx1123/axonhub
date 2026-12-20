@@ -70,6 +70,11 @@ func RequestID(v int) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldRequestID, v))
 }
 
+// WriteBehindKey applies equality check predicate on the "write_behind_key" field. It's identical to WriteBehindKeyEQ.
+func WriteBehindKey(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldWriteBehindKey, v))
+}
+
 // APIKeyID applies equality check predicate on the "api_key_id" field. It's identical to APIKeyIDEQ.
 func APIKeyID(v int) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldAPIKeyID, v))
@@ -263,6 +268,81 @@ func RequestIDIn(vs ...int) predicate.UsageLog {
 // RequestIDNotIn applies the NotIn predicate on the "request_id" field.
 func RequestIDNotIn(vs ...int) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldNotIn(FieldRequestID, vs...))
+}
+
+// WriteBehindKeyEQ applies the EQ predicate on the "write_behind_key" field.
+func WriteBehindKeyEQ(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyNEQ applies the NEQ predicate on the "write_behind_key" field.
+func WriteBehindKeyNEQ(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyIn applies the In predicate on the "write_behind_key" field.
+func WriteBehindKeyIn(vs ...string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldWriteBehindKey, vs...))
+}
+
+// WriteBehindKeyNotIn applies the NotIn predicate on the "write_behind_key" field.
+func WriteBehindKeyNotIn(vs ...string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldWriteBehindKey, vs...))
+}
+
+// WriteBehindKeyGT applies the GT predicate on the "write_behind_key" field.
+func WriteBehindKeyGT(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyGTE applies the GTE predicate on the "write_behind_key" field.
+func WriteBehindKeyGTE(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyLT applies the LT predicate on the "write_behind_key" field.
+func WriteBehindKeyLT(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyLTE applies the LTE predicate on the "write_behind_key" field.
+func WriteBehindKeyLTE(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyContains applies the Contains predicate on the "write_behind_key" field.
+func WriteBehindKeyContains(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldContains(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyHasPrefix applies the HasPrefix predicate on the "write_behind_key" field.
+func WriteBehindKeyHasPrefix(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldHasPrefix(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyHasSuffix applies the HasSuffix predicate on the "write_behind_key" field.
+func WriteBehindKeyHasSuffix(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldHasSuffix(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyIsNil applies the IsNil predicate on the "write_behind_key" field.
+func WriteBehindKeyIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldWriteBehindKey))
+}
+
+// WriteBehindKeyNotNil applies the NotNil predicate on the "write_behind_key" field.
+func WriteBehindKeyNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldWriteBehindKey))
+}
+
+// WriteBehindKeyEqualFold applies the EqualFold predicate on the "write_behind_key" field.
+func WriteBehindKeyEqualFold(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEqualFold(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyContainsFold applies the ContainsFold predicate on the "write_behind_key" field.
+func WriteBehindKeyContainsFold(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldContainsFold(FieldWriteBehindKey, v))
 }
 
 // APIKeyIDEQ applies the EQ predicate on the "api_key_id" field.

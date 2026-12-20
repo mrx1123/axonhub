@@ -2289,10 +2289,6 @@ input DataStorageWhereInput {
   hasExecutions: Boolean
   hasExecutionsWith: [RequestExecutionWhereInput!]
 }
-"""
-The builtin Map type
-"""
-scalar Map
 type Model implements Node {
   id: ID!
   createdAt: Time!
@@ -5751,10 +5747,6 @@ input ThreadWhereInput {
   hasTraces: Boolean
   hasTracesWith: [TraceWhereInput!]
 }
-"""
-The builtin Time type
-"""
-scalar Time
 type Trace implements Node {
   id: ID!
   createdAt: Time!

@@ -123,7 +123,8 @@ func TestDataStorageService_CreateDataStorage(t *testing.T) {
 
 	ctx = authz.WithTestBypass(ctx)
 
-	// Seed cache entries to ensure they get cleared after creation.
+	// Seed unrelated cache entries to verify creation only updates its own keys
+	// rather than clearing every hot data-storage entry.
 	require.NoError(t, service.Cache.Set(ctx, "datastorage:123", ent.DataStorage{ID: 123}))
 	require.NoError(t, service.Cache.Set(ctx, "datastorage:primary", ent.DataStorage{ID: 999}))
 
@@ -145,11 +146,14 @@ func TestDataStorageService_CreateDataStorage(t *testing.T) {
 	require.Equal(t, input.Type, created.Type)
 	require.Equal(t, datastorage.StatusActive, created.Status)
 
-	// Cache should be cleared by CreateDataStorage.
+	// CreateDataStorage publishes the created row and leaves unrelated keys intact.
+	cachedCreated, err := service.Cache.Get(ctx, fmt.Sprintf("datastorage:%d", created.ID))
+	require.NoError(t, err)
+	require.Equal(t, created.ID, cachedCreated.ID)
 	_, err = service.Cache.Get(ctx, "datastorage:123")
-	require.Error(t, err)
+	require.NoError(t, err)
 	_, err = service.Cache.Get(ctx, "datastorage:primary")
-	require.Error(t, err)
+	require.NoError(t, err)
 }
 
 func TestDataStorageService_UpdateDataStorage(t *testing.T) {
@@ -160,6 +164,7 @@ func TestDataStorageService_UpdateDataStorage(t *testing.T) {
 		ctx = authz.WithTestBypass(ctx)
 
 		original := createTestDataStorage(t, client, ctx, "update-storage", true, datastorage.TypeDatabase)
+		service.cacheDataStorage(ctx, original)
 
 		_, err := service.GetDataStorageByID(ctx, original.ID)
 		require.NoError(t, err)
@@ -181,10 +186,37 @@ func TestDataStorageService_UpdateDataStorage(t *testing.T) {
 		require.Equal(t, status, updated.Status)
 		require.NotNil(t, updated.Settings)
 
-		_, err = service.Cache.Get(ctx, fmt.Sprintf("datastorage:%d", original.ID))
-		require.Error(t, err)
-		_, err = service.Cache.Get(ctx, "datastorage:primary")
-		require.Error(t, err)
+		cachedByID, err := service.Cache.Get(ctx, fmt.Sprintf("datastorage:%d", original.ID))
+		require.NoError(t, err)
+		require.Equal(t, newName, cachedByID.Name)
+		cachedPrimary, err := service.Cache.Get(ctx, "datastorage:primary")
+		require.NoError(t, err)
+		require.Equal(t, newName, cachedPrimary.Name)
+	})
+
+	t.Run("updating non-primary leaves primary cache warm", func(t *testing.T) {
+		client, service, ctx := setupDataStorageTest(t)
+		defer client.Close()
+
+		ctx = authz.WithTestBypass(ctx)
+		primary := createTestDataStorage(t, client, ctx, "primary-storage", true, datastorage.TypeDatabase)
+		secondary := createTestDataStorage(t, client, ctx, "secondary-storage", false, datastorage.TypeDatabase)
+		service.cacheDataStorage(ctx, primary)
+		service.cacheDataStorage(ctx, secondary)
+
+		newName := "secondary-renamed"
+		updated, err := service.UpdateDataStorage(ctx, secondary.ID, &ent.UpdateDataStorageInput{Name: &newName})
+		require.NoError(t, err)
+		require.Equal(t, newName, updated.Name)
+
+		cachedPrimary, err := service.Cache.Get(ctx, "datastorage:primary")
+		require.NoError(t, err)
+		require.Equal(t, primary.ID, cachedPrimary.ID)
+		require.Equal(t, primary.Name, cachedPrimary.Name)
+
+		cachedSecondary, err := service.Cache.Get(ctx, fmt.Sprintf("datastorage:%d", secondary.ID))
+		require.NoError(t, err)
+		require.Equal(t, newName, cachedSecondary.Name)
 	})
 
 	t.Run("preserves existing credentials when not provided", func(t *testing.T) {
@@ -361,6 +393,7 @@ func TestDataStorageService_GetDataStorageByID(t *testing.T) {
 
 	// Create test data storage
 	testDS := createTestDataStorage(t, client, ctx, "test-storage", false, datastorage.TypeDatabase)
+	service.cacheDataStorage(ctx, testDS)
 
 	t.Run("get existing data storage", func(t *testing.T) {
 		ds, err := service.GetDataStorageByID(ctx, testDS.ID)
@@ -397,6 +430,7 @@ func TestDataStorageService_GetDataStorageByID_WithRedis(t *testing.T) {
 
 	// Create test data storage
 	testDS := createTestDataStorage(t, client, ctx, "test-storage", false, datastorage.TypeDatabase)
+	service.cacheDataStorage(ctx, testDS)
 
 	t.Run("get data storage with redis cache", func(t *testing.T) {
 		ds, err := service.GetDataStorageByID(ctx, testDS.ID)
@@ -424,6 +458,7 @@ func TestDataStorageService_GetPrimaryDataStorage(t *testing.T) {
 
 	// Create primary data storage
 	primaryDS := createTestDataStorage(t, client, ctx, "primary-storage", true, datastorage.TypeDatabase)
+	service.cacheDataStorage(ctx, primaryDS)
 
 	t.Run("get primary data storage", func(t *testing.T) {
 		ds, err := service.GetPrimaryDataStorage(ctx)
@@ -468,6 +503,7 @@ func TestDataStorageService_GetDefaultDataStorage(t *testing.T) {
 	// Create primary and default data storages
 	primaryDS := createTestDataStorage(t, client, ctx, "primary-storage", true, datastorage.TypeDatabase)
 	defaultDS := createTestDataStorage(t, client, ctx, "default-storage", false, datastorage.TypeDatabase)
+	service.cacheDataStorage(ctx, primaryDS)
 
 	t.Run("get default data storage when configured", func(t *testing.T) {
 		// Mock system service to return default storage ID
@@ -494,19 +530,22 @@ func TestDataStorageService_CacheInvalidation(t *testing.T) {
 
 	// Create test data storage
 	testDS := createTestDataStorage(t, client, ctx, "test-storage", false, datastorage.TypeDatabase)
+	service.cacheDataStorage(ctx, testDS)
 
 	t.Run("invalidate specific data storage cache", func(t *testing.T) {
 		// First, cache the data storage
 		ds1, err := service.GetDataStorageByID(ctx, testDS.ID)
 		require.NoError(t, err)
 
-		// Invalidate cache
+		// Invalidate cache; a read warms the entry asynchronously.
 		err = service.InvalidateDataStorageCache(ctx, testDS.ID)
 		require.NoError(t, err)
 
-		// Next call should fetch from database again
-		ds2, err := service.GetDataStorageByID(ctx, testDS.ID)
-		require.NoError(t, err)
+		var ds2 *ent.DataStorage
+		require.Eventually(t, func() bool {
+			ds2, err = service.GetDataStorageByID(ctx, testDS.ID)
+			return err == nil
+		}, time.Second, 10*time.Millisecond)
 
 		require.Equal(t, ds1.ID, ds2.ID)
 	})
@@ -514,6 +553,7 @@ func TestDataStorageService_CacheInvalidation(t *testing.T) {
 	t.Run("invalidate primary data storage cache", func(t *testing.T) {
 		// Create primary data storage
 		primaryDS := createTestDataStorage(t, client, ctx, "primary-storage", true, datastorage.TypeDatabase)
+		service.cacheDataStorage(ctx, primaryDS)
 
 		// Cache the primary data storage
 		_, err := service.GetPrimaryDataStorage(ctx)
@@ -523,13 +563,17 @@ func TestDataStorageService_CacheInvalidation(t *testing.T) {
 		err = service.InvalidatePrimaryDataStorageCache(ctx)
 		require.NoError(t, err)
 
-		// Next call should work normally
-		ds, err := service.GetPrimaryDataStorage(ctx)
-		require.NoError(t, err)
+		// Next call warms asynchronously and returns the primary row.
+		var ds *ent.DataStorage
+		require.Eventually(t, func() bool {
+			ds, err = service.GetPrimaryDataStorage(ctx)
+			return err == nil
+		}, time.Second, 10*time.Millisecond)
 		require.Equal(t, primaryDS.ID, ds.ID)
 	})
 
 	t.Run("invalidate all cache", func(t *testing.T) {
+		service.cacheDataStorage(ctx, testDS)
 		// Cache some data
 		_, err := service.GetDataStorageByID(ctx, testDS.ID)
 		require.NoError(t, err)
@@ -538,9 +582,12 @@ func TestDataStorageService_CacheInvalidation(t *testing.T) {
 		err = service.InvalidateAllDataStorageCache(ctx)
 		require.NoError(t, err)
 
-		// Next calls should work normally
-		ds, err := service.GetDataStorageByID(ctx, testDS.ID)
-		require.NoError(t, err)
+		// Next calls warm asynchronously and work normally.
+		var ds *ent.DataStorage
+		require.Eventually(t, func() bool {
+			ds, err = service.GetDataStorageByID(ctx, testDS.ID)
+			return err == nil
+		}, time.Second, 10*time.Millisecond)
 		require.Equal(t, testDS.ID, ds.ID)
 	})
 }
@@ -730,19 +777,30 @@ func TestDataStorageService_CacheExpiration(t *testing.T) {
 
 	// Create test data storage
 	testDS := createTestDataStorage(t, client, ctx, "test-storage", false, datastorage.TypeDatabase)
+	// Use this test config's short TTL instead of the production 30-minute TTL.
+	require.NoError(t, service.Cache.Set(ctx, fmt.Sprintf("datastorage:%d", testDS.ID), *testDS, xcache.WithExpiration(100*time.Millisecond)))
+	service.rememberStaleDataStorage(fmt.Sprintf("datastorage:%d", testDS.ID), *testDS)
 
 	t.Run("cache should expire after timeout", func(t *testing.T) {
-		// First call should cache the result
+		// First call reads the warmed entry.
 		ds1, err := service.GetDataStorageByID(ctx, testDS.ID)
 		require.NoError(t, err)
 
-		// Wait for cache to expire
-		time.Sleep(200 * time.Millisecond)
-
-		// Second call should fetch from database again (cache expired)
-		ds2, err := service.GetDataStorageByID(ctx, testDS.ID)
+		_, err = client.DataStorage.UpdateOneID(testDS.ID).SetName("refreshed-after-expiry").Save(ctx)
 		require.NoError(t, err)
 
+		// Wait for cache to expire.
+		time.Sleep(200 * time.Millisecond)
+
+		// An expired entry serves the stale value immediately and refreshes
+		// asynchronously instead of blocking the caller on the database.
+		ds2, err := service.GetDataStorageByID(ctx, testDS.ID)
+		require.NoError(t, err)
 		require.Equal(t, ds1.ID, ds2.ID)
+
+		require.Eventually(t, func() bool {
+			ds3, err := service.GetDataStorageByID(ctx, testDS.ID)
+			return err == nil && ds3.Name == "refreshed-after-expiry"
+		}, time.Second, 10*time.Millisecond)
 	})
 }

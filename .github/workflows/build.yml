@@ -14,6 +14,7 @@ on:
 
 env:
   GO111MODULE: on
+  CGO_ENABLED: '0'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -46,7 +47,7 @@ jobs:
           cache: true
 
       - name: Build main binary
-        run: go build -ldflags "-s -w" -tags=nomsgpack -o axonhub ./cmd/axonhub
+        run: ./scripts/build-binary.sh axonhub
 
       - name: Verify production dependency graph
         run: |

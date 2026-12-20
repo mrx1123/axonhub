@@ -43,6 +43,15 @@ func (UsageLog) Indexes() []ent.Index {
 func (UsageLog) Fields() []ent.Field {
 	return []ent.Field{
 		field.Int("request_id").Immutable().Comment("Related request ID"),
+		// Write-behind tasks carry a stable key so a replay after a crash cannot
+		// insert a second usage row for the same request.
+		field.String("write_behind_key").
+			Optional().
+			Nillable().
+			Unique().
+			MaxLen(64).
+			Annotations(entgql.Skip()).
+			Comment("Local write-behind idempotency key; null for synchronous writes"),
 		field.Int("api_key_id").Optional().Immutable(),
 		field.Int("project_id").Immutable().Default(1).Comment("Project ID, default to 1 for backward compatibility"),
 		field.Int("channel_id").Immutable().Optional().Comment("Channel ID used for the request"), // Optional for deleted channel, this field is not null.

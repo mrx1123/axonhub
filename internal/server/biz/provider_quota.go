@@ -384,6 +384,11 @@ type ProviderQuotaService struct {
 	warningCheckIntervalRatio int
 	httpClient                *httpclient.HttpClient
 
+	// channelProxyResolver resolves the effective outbound proxy for a channel,
+	// including this instance's per-channel overrides. Nil falls back to the
+	// channel's shared settings for tests that construct the service directly.
+	channelProxyResolver provider_quota.ChannelProxyResolver
+
 	// Registry
 	checkers map[string]provider_quota.QuotaChecker
 

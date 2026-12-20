@@ -90,15 +90,20 @@ var (
 )
 
 type ZhipuQuotaChecker struct {
-	httpClient *httpclient.HttpClient
+	httpClient    *httpclient.HttpClient
+	proxyResolver ChannelProxyResolver
 }
 
 func NewZhipuQuotaChecker(httpClient *httpclient.HttpClient) *ZhipuQuotaChecker {
 	return &ZhipuQuotaChecker{httpClient: httpClient}
 }
 
+func (c *ZhipuQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
+}
+
 func (c *ZhipuQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
-	return collectZhipuFamilyQuota(ctx, c.httpClient, ch, "zhipu", buildZhipuQuotaURL(ch.BaseURL))
+	return collectZhipuFamilyQuota(ctx, c.httpClient, c.proxyResolver, ch, "zhipu", buildZhipuQuotaURL(ch.BaseURL))
 }
 
 func (c *ZhipuQuotaChecker) SupportsChannel(ch *ent.Channel) bool {
@@ -112,13 +117,14 @@ func (c *ZhipuQuotaChecker) SupportsChannel(ch *ent.Channel) bool {
 func collectZhipuFamilyQuota(
 	ctx context.Context,
 	httpClient *httpclient.HttpClient,
+	proxyResolver ChannelProxyResolver,
 	ch *ent.Channel,
 	providerType string,
 	quotaURL string,
 ) (QuotaData, error) {
 	hc := httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, proxyResolver); proxy != nil {
+		hc = httpClient.WithProxy(proxy)
 	}
 
 	return CollectAPIKeyQuotas(ctx, ch, providerType, time.Now(), func(ctx context.Context, _ *ent.Channel, apiKey string) (QuotaData, error) {

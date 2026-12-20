@@ -42,24 +42,17 @@ type ModelCacheServiceParams struct {
 
 // ModelCacheService shares immutable Model entities between routing and pricing.
 type ModelCacheService struct {
-	db       *ent.Client
-	cacheMu  sync.Mutex
-	cache    *live.IndexedCache[string, *ent.Model]
-	notifier watcher.Notifier[live.CacheEvent[string]]
-	stopped  atomic.Bool
+	db         *ent.Client
+	cacheMu    sync.Mutex
+	cache      *live.IndexedCache[string, *ent.Model]
+	notifier   watcher.Notifier[live.CacheEvent[string]]
+	instanceID string
+	stopped    atomic.Bool
 }
 
 func NewModelCacheService(params ModelCacheServiceParams) *ModelCacheService {
-	mode := params.CacheConfig.Mode
-	if mode == "" {
-		mode = xcache.ModeMemory
-	}
-	if mode == xcache.ModeTwoLevel {
-		mode = watcher.ModeRedis
-	}
-	notifier, err := watcher.NewWatcherFromConfig[live.CacheEvent[string]](watcher.Config{
-		Mode: mode, Redis: params.CacheConfig.Redis,
-	}, watcher.WatcherFromConfigOptions{RedisChannel: "axonhub:cache:models:indexed:v1", Buffer: 32})
+	notifier, err := watcher.NewWatcherFromConfig[live.CacheEvent[string]](params.CacheConfig.WatcherConfig(),
+		watcher.WatcherFromConfigOptions{Channel: "axonhub:cache:models:indexed:v1", Buffer: 32})
 	if err != nil {
 		panic(fmt.Errorf("model watcher init failed: %w", err))
 	}
@@ -67,7 +60,7 @@ func NewModelCacheService(params ModelCacheServiceParams) *ModelCacheService {
 	if ttl == 0 {
 		ttl = 5 * time.Minute
 	}
-	svc := &ModelCacheService{db: params.Ent, notifier: notifier}
+	svc := &ModelCacheService{db: params.Ent, notifier: notifier, instanceID: newCacheInstanceID()}
 	svc.initCache(svc.options(ttl))
 	if err := svc.cache.Load(context.Background()); err != nil {
 		svc.Stop()
@@ -102,7 +95,7 @@ func NewModelCacheService(params ModelCacheServiceParams) *ModelCacheService {
 			if tx, txErr := m.Tx(); txErr == nil {
 				ctx = ent.NewTxContext(ctx, tx)
 			}
-			runAfterCommit(ctx, func(ctx context.Context) { svc.invalidate(ctx, keys) })
+			runAfterCommit(ctx, func(ctx context.Context) { svc.refreshKeys(ctx, keys) })
 			return value, nil
 		})
 	})
@@ -121,7 +114,7 @@ func (s *ModelCacheService) options(ttl time.Duration) live.IndexedOptions[strin
 		DebounceDelay: 500 * time.Millisecond,
 		KeyFunc:       func(m *ent.Model) string { return m.ModelID },
 		DeletedFunc:   func(m *ent.Model) bool { return m.DeletedAt != 0 },
-		Watcher:       s.notifier, LoadOneFunc: s.loadOne, LoadSinceFunc: s.loadSince,
+		Watcher:       s.notifier, InstanceID: s.instanceID, LoadOneFunc: s.loadOne, LoadSinceFunc: s.loadSince,
 	}
 }
 
@@ -188,7 +181,10 @@ func (s *ModelCacheService) mutationKeys(ctx context.Context, m *ent.ModelMutati
 	})
 }
 
-func (s *ModelCacheService) invalidate(ctx context.Context, keys []string) {
+// refreshKeys updates the local cache synchronously after a committed model
+// mutation, so routing immediately observes creates, renames, updates and
+// deletes. Peers still invalidate and reload incrementally from the watcher.
+func (s *ModelCacheService) refreshKeys(ctx context.Context, keys []string) {
 	if s.stopped.Load() || len(keys) == 0 {
 		return
 	}
@@ -196,14 +192,24 @@ func (s *ModelCacheService) invalidate(ctx context.Context, keys []string) {
 	for _, key := range keys {
 		unique[key] = struct{}{}
 	}
-	keys = keys[:0]
-	for key := range unique {
-		s.cache.Invalidate(key)
-		keys = append(keys, key)
-	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if err := s.notifier.Notify(ctx, live.NewInvalidateKeysEvent(keys...)); err != nil {
+	keys = keys[:0]
+	for key := range unique {
+		keys = append(keys, key)
+		item, err := s.loadOne(ctx, key)
+		if err == nil {
+			s.cache.Set(key, item)
+			continue
+		}
+		s.cache.Invalidate(key)
+		if !errors.Is(err, live.ErrKeyNotFound) {
+			log.Warn(ctx, "model cache refresh after mutation failed", log.String("key", key), log.Cause(err))
+		}
+	}
+	event := live.NewInvalidateKeysEvent(keys...)
+	event.Origin = s.instanceID
+	if err := s.notifier.Notify(ctx, event); err != nil {
 		log.Warn(ctx, "model cache watcher notify failed", log.Cause(err))
 	}
 }

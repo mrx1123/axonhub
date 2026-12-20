@@ -142,7 +142,12 @@ func TestRequestService_PreviousChannelCacheMissDoesNotQueryHistoricalRequests(t
 	require.Zero(t, channelID)
 }
 
-func TestRequestService_PreviousChannelUsesRedisCache(t *testing.T) {
+func TestRequestService_PreviousChannelStaysNodeLocal(t *testing.T) {
+	// The affinity cache is deliberately node-local even when the process-wide
+	// cache mode points at Redis: a remote Redis on the request path costs one
+	// RTT per operation before the first upstream token. Assigning a channel
+	// must not create Redis keys, and the affinity must still resolve from
+	// local memory.
 	mr := miniredis.RunT(t)
 	systemCacheConfig := xcache.Config{Mode: xcache.ModeMemory}
 	requestCacheConfig := xcache.Config{
@@ -156,23 +161,21 @@ func TestRequestService_PreviousChannelUsesRedisCache(t *testing.T) {
 	req := createStickyRequest(t, ctx, client, traceEntity.ID, channelEntity.ID, request.StatusProcessing, time.Now())
 
 	service.AssignRequestChannel(ctx, req, channelEntity.ID)
+
 	traceKeySuffix := buildPreviousTraceChannelCacheKey(traceEntity.ID)
 	threadKeySuffix := buildPreviousThreadChannelCacheKey(threadEntity.ID)
-	var traceKey, threadKey string
 	for _, key := range mr.Keys() {
-		switch {
-		case strings.HasSuffix(key, traceKeySuffix):
-			traceKey = key
-		case strings.HasSuffix(key, threadKeySuffix):
-			threadKey = key
-		}
+		require.False(t, strings.HasSuffix(key, traceKeySuffix),
+			"affinity trace key must not be written to redis: %s", key)
+		require.False(t, strings.HasSuffix(key, threadKeySuffix),
+			"affinity thread key must not be written to redis: %s", key)
 	}
-	require.NotEmpty(t, traceKey)
-	require.NotEmpty(t, threadKey)
-	require.Equal(t, 30*time.Minute, mr.TTL(traceKey))
-	require.Equal(t, 30*time.Minute, mr.TTL(threadKey))
 
 	channelID, err := service.GetPreviousChannelID(ctx, traceEntity.ID)
+	require.NoError(t, err)
+	require.Equal(t, channelEntity.ID, channelID)
+
+	channelID, err = service.GetPreviousChannelIDByThread(ctx, threadEntity.ID)
 	require.NoError(t, err)
 	require.Equal(t, channelEntity.ID, channelID)
 }

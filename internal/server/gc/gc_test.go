@@ -22,6 +22,22 @@ import (
 	"github.com/looplj/axonhub/internal/server/biz"
 )
 
+func warmPrimaryDataStorage(t *testing.T, ctx context.Context, svc *biz.DataStorageService) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		_, err := svc.GetPrimaryDataStorage(ctx)
+		return err == nil
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
+func warmDataStorage(t *testing.T, ctx context.Context, svc *biz.DataStorageService, id int) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		_, err := svc.GetDataStorageByID(ctx, id)
+		return err == nil
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
 func TestWorker_getBatchSize(t *testing.T) {
 	worker := &Worker{
 		Ent:    nil,
@@ -196,6 +212,8 @@ func setupWorkerWithFSStorage(t *testing.T) (*Worker, context.Context, *ent.Data
 		SetStatus(datastorage.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
+	warmPrimaryDataStorage(t, ctx, dataStorageService)
+	warmDataStorage(t, ctx, dataStorageService, dataStorage.ID)
 
 	worker := &Worker{
 		SystemService:      systemService,

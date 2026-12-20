@@ -39,6 +39,7 @@ func TestTerminalUpdatesIncludeChunks(t *testing.T) {
 					dir := t.TempDir()
 					ds = client.DataStorage.Create().SetName("chunks").SetDescription("test chunks").SetPrimary(false).SetType(datastorage.TypeFs).
 						SetSettings(&objects.DataStorageSettings{Directory: &dir}).SetStatus(datastorage.StatusActive).SaveX(ctx)
+					storage.cacheDataStorage(ctx, ds)
 				}
 				reqCreate := client.Request.Create().SetModelID("model").SetRequestBody([]byte(`{}`)).SetStatus(request.StatusProcessing)
 				if ds != nil {

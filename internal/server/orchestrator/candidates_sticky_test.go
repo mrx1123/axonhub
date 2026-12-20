@@ -17,6 +17,8 @@ import (
 type fakePreviousChannelProvider struct {
 	traceChannelIDs  map[int]int
 	threadChannelIDs map[int]int
+	traceKeys        map[string]int
+	threadKeys       map[string]int
 }
 
 func (p *fakePreviousChannelProvider) GetPreviousChannelID(_ context.Context, traceID int) (int, error) {
@@ -25,6 +27,14 @@ func (p *fakePreviousChannelProvider) GetPreviousChannelID(_ context.Context, tr
 
 func (p *fakePreviousChannelProvider) GetPreviousChannelIDByThread(_ context.Context, threadID int) (int, error) {
 	return p.threadChannelIDs[threadID], nil
+}
+
+func (p *fakePreviousChannelProvider) GetPreviousChannelIDByTraceKey(_ context.Context, traceID string) (int, error) {
+	return p.traceKeys[traceID], nil
+}
+
+func (p *fakePreviousChannelProvider) GetPreviousChannelIDByThreadKey(_ context.Context, threadID string) (int, error) {
+	return p.threadKeys[threadID], nil
 }
 
 func stickyTestCandidate(channelID, priority int) *ChannelModelsCandidate {

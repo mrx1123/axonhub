@@ -62,8 +62,9 @@ const (
 )
 
 type ClineQuotaChecker struct {
-	httpClient *httpclient.HttpClient
-	now        func() time.Time
+	httpClient    *httpclient.HttpClient
+	proxyResolver ChannelProxyResolver
+	now           func() time.Time
 }
 
 type clineEnvelope[T any] struct {
@@ -241,6 +242,9 @@ func NewClineQuotaChecker(httpClient *httpclient.HttpClient) *ClineQuotaChecker 
 	}
 }
 
+func (c *ClineQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
+}
 func (c *ClineQuotaChecker) SupportsChannel(ch *ent.Channel) bool {
 	return ch.Type == channel.TypeCline
 }
@@ -252,8 +256,8 @@ func (c *ClineQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (Qu
 	}
 
 	hc := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = c.httpClient.WithProxy(proxy)
 	}
 
 	var me clineEnvelope[clineMeData]

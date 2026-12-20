@@ -15,6 +15,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/apikey"
 	"github.com/looplj/axonhub/internal/ent/enttest"
+	"github.com/looplj/axonhub/internal/ent/intercept"
 	"github.com/looplj/axonhub/internal/ent/project"
 	"github.com/looplj/axonhub/internal/ent/role"
 	"github.com/looplj/axonhub/internal/ent/user"
@@ -104,6 +105,9 @@ func TestAPIKeyService_GetAPIKey(t *testing.T) {
 		SetProject(testProject).
 		Save(ctx)
 	require.NoError(t, err)
+	// Simulate a warmed cache: the service intentionally performs no synchronous
+	// database read on a cold miss.
+	apiKeyService.APIKeyCache.Set(buildAPIKeyCacheKey(apiKey.Key), apiKey)
 
 	// Test successful API key retrieval
 	retrievedAPIKey, err := apiKeyService.GetAPIKey(ctx, apiKeyString)
@@ -219,8 +223,9 @@ func TestAPIKeyService_GetAPIKey_WithDifferentCaches(t *testing.T) {
 				SetProject(testProject).
 				Save(ctx)
 			require.NoError(t, err)
+			apiKeyService.APIKeyCache.Set(buildAPIKeyCacheKey(apiKey.Key), apiKey)
 
-			// First retrieval - should hit database
+			// First retrieval - hits the warmed cache
 			retrievedAPIKey1, err := apiKeyService.GetAPIKey(ctx, apiKeyString)
 			require.NoError(t, err)
 			require.Equal(t, apiKey.ID, retrievedAPIKey1.ID)
@@ -234,13 +239,13 @@ func TestAPIKeyService_GetAPIKey_WithDifferentCaches(t *testing.T) {
 			require.NotNil(t, retrievedAPIKey2.Edges.Project)
 			require.Equal(t, testProject.ID, retrievedAPIKey2.Edges.Project.ID)
 
-			// Update API key to invalidate cache
+			// Update API key; the local cache is refreshed from the mutated row.
 			_, err = apiKeyService.UpdateAPIKey(ctx, apiKey.ID, ent.UpdateAPIKeyInput{
 				Name: new("Updated API Key"),
 			})
 			require.NoError(t, err)
 
-			// Third retrieval - should hit database again after cache invalidation
+			// Third retrieval - served from the updated local cache
 			retrievedAPIKey3, err := apiKeyService.GetAPIKey(ctx, apiKeyString)
 			require.NoError(t, err)
 			require.Equal(t, apiKey.ID, retrievedAPIKey3.ID)
@@ -1926,4 +1931,68 @@ func TestAPIKeyService_UpdateAPIKeyProfiles_PersonalKeyGuard(t *testing.T) {
 	// A system owner can too.
 	_, err = apiKeyService.UpdateAPIKeyProfiles(contexts.WithUser(ctx, ownerUser), apiKey.ID, profiles)
 	require.NoError(t, err)
+}
+
+func TestAPIKeyService_ColdMissDoesNotBlockOnDatabase(t *testing.T) {
+	apiKeyService, client := setupTestAPIKeyService(t, xcache.Config{Mode: xcache.ModeMemory})
+	defer apiKeyService.Stop()
+	defer client.Close()
+
+	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+	hashedPassword, err := HashPassword("test-password")
+	require.NoError(t, err)
+	testUser, err := client.User.Create().
+		SetEmail(fmt.Sprintf("cold-miss-%d@example.com", time.Now().UnixNano())).
+		SetPassword(hashedPassword).
+		SetFirstName("Cold").
+		SetLastName("Miss").
+		SetStatus(user.StatusActivated).
+		Save(ctx)
+	require.NoError(t, err)
+	testProject, err := client.Project.Create().
+		SetName(uuid.NewString()).
+		SetDescription("cold miss project").
+		SetStatus(project.StatusActive).
+		Save(ctx)
+	require.NoError(t, err)
+	key, err := GenerateAPIKey("ah")
+	require.NoError(t, err)
+	apiKey, err := client.APIKey.Create().
+		SetKey(key).
+		SetName("Cold Miss Key").
+		SetUser(testUser).
+		SetProject(testProject).
+		Save(ctx)
+	require.NoError(t, err)
+
+	release := make(chan struct{})
+	released := false
+	defer func() {
+		if !released {
+			close(release)
+		}
+	}()
+	client.APIKey.Intercept(intercept.Func(func(ctx context.Context, _ intercept.Query) error {
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}))
+
+	start := time.Now()
+	_, err = apiKeyService.GetAPIKey(ctx, key)
+	require.ErrorIs(t, err, ErrInvalidAPIKey)
+	require.Less(t, time.Since(start), 250*time.Millisecond, "cold miss must not wait for the database")
+
+	close(release)
+	released = true
+	var fetched *ent.APIKey
+	require.Eventually(t, func() bool {
+		var getErr error
+		fetched, getErr = apiKeyService.GetAPIKey(ctx, key)
+		return getErr == nil
+	}, 2*time.Second, 10*time.Millisecond)
+	require.Equal(t, apiKey.ID, fetched.ID)
 }

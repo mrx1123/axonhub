@@ -73,8 +73,10 @@ func (f *ModelFetcher) claudeCodeCatalog(ctx context.Context, input FetchModelsI
 	client := f.httpClient
 	if input.Proxy != nil {
 		client = client.WithProxy(input.Proxy)
-	} else if saved != nil && saved.Settings != nil && saved.Settings.Proxy != nil {
-		client = client.WithProxy(saved.Settings.Proxy)
+	} else if saved != nil {
+		if proxy := f.channelService.ResolveChannelProxy(saved); proxy != nil {
+			client = client.WithProxy(proxy)
+		}
 	}
 	client = client.WithRejectRedirects()
 	var creds *oauth.OAuthCredentials

@@ -19,6 +19,7 @@ import (
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/channel"
+	"github.com/looplj/axonhub/internal/ent/instancechannelproxy"
 	"github.com/looplj/axonhub/internal/ent/schema/schematype"
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/objects"
@@ -102,6 +103,7 @@ type ChannelServiceParams struct {
 	ModelCache *ModelCacheService
 
 	CacheConfig     xcache.Config
+	InstanceConfig  InstanceConfig
 	Ent             *ent.Client
 	SystemService   *SystemService
 	WebhookNotifier *WebhookNotifier
@@ -121,32 +123,22 @@ func NewChannelService(params ChannelServiceParams) *ChannelService {
 		WebhookNotifier:           params.WebhookNotifier,
 		EventBus:                  params.EventBus,
 		httpClient:                params.HttpClient,
+		instanceConfig:            params.InstanceConfig,
 		channelPerfMetrics:        make(map[int]*channelMetrics),
 		apiKeyErrorCounts:         make(map[int]map[string]map[int]int),
 		apiKeyRuleActionsInFlight: make(map[int]map[string]bool),
 		perfCh:                    make(chan *PerformanceRecord, 1024),
 	}
-	watcherMode := params.CacheConfig.Mode
-	if watcherMode == "" {
-		watcherMode = xcache.ModeMemory
-	}
-
-	if watcherMode == xcache.ModeTwoLevel {
-		watcherMode = watcher.ModeRedis
-	}
-
-	notifier, err := watcher.NewWatcherFromConfig[live.CacheEvent[struct{}]](watcher.Config{
-		Mode:  watcherMode,
-		Redis: params.CacheConfig.Redis,
-	}, watcher.WatcherFromConfigOptions{
-		RedisChannel: "axonhub:cache:channels",
-		Buffer:       32,
+	notifier, err := watcher.NewWatcherFromConfig[live.CacheEvent[struct{}]](params.CacheConfig.WatcherConfig(), watcher.WatcherFromConfigOptions{
+		Channel: "axonhub:cache:channels",
+		Buffer:  32,
 	})
 	if err != nil {
 		panic(fmt.Errorf("channel watcher init failed: %w", err))
 	}
 
 	svc.channelNotifier = notifier
+	svc.instanceProxySnapshot.Store(&instanceProxySnapshot{overrides: map[int]*httpclient.ProxyConfig{}})
 
 	svc.enabledChannelsCache = live.NewCache(live.Options[[]*Channel]{
 		Name:            "axonhub:enabled_channels",
@@ -180,6 +172,9 @@ type ChannelService struct {
 	EventBus *events.Bus
 
 	httpClient *httpclient.HttpClient
+
+	instanceConfig        InstanceConfig
+	instanceProxySnapshot atomic.Pointer[instanceProxySnapshot]
 
 	enabledChannelsCache *live.Cache[[]*Channel]
 	channelNotifier      watcher.Notifier[live.CacheEvent[struct{}]]
@@ -262,6 +257,17 @@ func (svc *ChannelService) RegisterScheduledTasks(ctx context.Context, s *schedu
 }
 
 func (svc *ChannelService) reloadEnabledChannels(ctx context.Context, current []*Channel, lastUpdate time.Time) ([]*Channel, time.Time, bool, error) {
+	// Load the current instance's channel proxy overrides alongside the channel
+	// fingerprint. Any failure keeps the previously published snapshot and
+	// channels; never silently fall back to channel proxies.
+	overrides, err := svc.loadInstanceChannelProxies(ctx)
+	if err != nil {
+		return current, lastUpdate, false, err
+	}
+
+	currentSnapshot := svc.instanceProxySnapshot.Load()
+	proxyChanged := currentSnapshot == nil || !sameInstanceProxyOverrides(currentSnapshot.overrides, overrides)
+
 	// Query latest updated channel including soft-deleted ones to detect deletions
 	latestUpdatedChannel, err := svc.entFromContext(ctx).Channel.Query().
 		Order(ent.Desc(channel.FieldUpdatedAt)).
@@ -271,10 +277,10 @@ func (svc *ChannelService) reloadEnabledChannels(ctx context.Context, current []
 	}
 
 	if latestUpdatedChannel == nil {
-		if lastUpdate.IsZero() && len(current) == 0 {
+		if lastUpdate.IsZero() && len(current) == 0 && !proxyChanged {
 			return current, time.Time{}, false, nil
 		}
-	} else if !latestUpdatedChannel.UpdatedAt.After(lastUpdate) {
+	} else if !latestUpdatedChannel.UpdatedAt.After(lastUpdate) && !proxyChanged {
 		log.Debug(ctx, "no new channels updated")
 		return current, lastUpdate, false, nil
 	}
@@ -287,10 +293,11 @@ func (svc *ChannelService) reloadEnabledChannels(ctx context.Context, current []
 		return current, lastUpdate, false, err
 	}
 
+	lookup := channelProxyLookupFromOverrides(overrides)
 	var channels []*Channel
 
 	for _, c := range entities {
-		channel, err := svc.buildChannelWithOutbounds(c)
+		channel, err := svc.buildChannelWithOutboundsUsing(c, lookup)
 		if err != nil {
 			log.Warn(ctx, "failed to build channel",
 				log.String("channel", c.Name),
@@ -319,6 +326,10 @@ func (svc *ChannelService) reloadEnabledChannels(ctx context.Context, current []
 		svc.publishAPIKeySelectionSnapshot(channel)
 
 		channels = append(channels, channel)
+	}
+
+	if proxyChanged {
+		svc.instanceProxySnapshot.Store(&instanceProxySnapshot{overrides: overrides})
 	}
 
 	log.Info(ctx, "loaded channels", log.Int("count", len(channels)))
@@ -1479,8 +1490,21 @@ func (svc *ChannelService) SaveChannelEndpoints(ctx context.Context, input SaveC
 
 // DeleteChannel deletes a channel by ID.
 func (svc *ChannelService) DeleteChannel(ctx context.Context, id int) error {
-	if err := svc.entFromContext(ctx).Channel.DeleteOneID(id).Exec(ctx); err != nil {
-		return fmt.Errorf("failed to delete channel: %w", err)
+	err := svc.RunInTransaction(ctx, func(txCtx context.Context) error {
+		client := svc.entFromContext(txCtx)
+		if _, err := client.InstanceChannelProxy.Delete().
+			Where(instancechannelproxy.ChannelIDEQ(id)).
+			Exec(txCtx); err != nil {
+			return fmt.Errorf("failed to delete channel instance proxies: %w", err)
+		}
+		if err := client.Channel.DeleteOneID(id).Exec(txCtx); err != nil {
+			return fmt.Errorf("failed to delete channel: %w", err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 
 	svc.forgetLimiter(id)

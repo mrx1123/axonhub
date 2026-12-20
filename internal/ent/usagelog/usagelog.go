@@ -25,6 +25,8 @@ const (
 	FieldUpdatedAt = "updated_at"
 	// FieldRequestID holds the string denoting the request_id field in the database.
 	FieldRequestID = "request_id"
+	// FieldWriteBehindKey holds the string denoting the write_behind_key field in the database.
+	FieldWriteBehindKey = "write_behind_key"
 	// FieldAPIKeyID holds the string denoting the api_key_id field in the database.
 	FieldAPIKeyID = "api_key_id"
 	// FieldProjectID holds the string denoting the project_id field in the database.
@@ -104,6 +106,7 @@ var Columns = []string{
 	FieldCreatedAt,
 	FieldUpdatedAt,
 	FieldRequestID,
+	FieldWriteBehindKey,
 	FieldAPIKeyID,
 	FieldProjectID,
 	FieldChannelID,
@@ -151,6 +154,8 @@ var (
 	DefaultUpdatedAt func() time.Time
 	// UpdateDefaultUpdatedAt holds the default value on update for the "updated_at" field.
 	UpdateDefaultUpdatedAt func() time.Time
+	// WriteBehindKeyValidator is a validator for the "write_behind_key" field. It is called by the builders before save.
+	WriteBehindKeyValidator func(string) error
 	// DefaultProjectID holds the default value on creation for the "project_id" field.
 	DefaultProjectID int
 	// DefaultPromptTokens holds the default value on creation for the "prompt_tokens" field.
@@ -231,6 +236,11 @@ func ByUpdatedAt(opts ...sql.OrderTermOption) OrderOption {
 // ByRequestID orders the results by the request_id field.
 func ByRequestID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldRequestID, opts...).ToFunc()
+}
+
+// ByWriteBehindKey orders the results by the write_behind_key field.
+func ByWriteBehindKey(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldWriteBehindKey, opts...).ToFunc()
 }
 
 // ByAPIKeyID orders the results by the api_key_id field.

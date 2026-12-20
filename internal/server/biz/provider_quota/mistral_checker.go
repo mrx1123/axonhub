@@ -91,11 +91,16 @@ func (e *mistralHTTPStatusError) Error() string {
 }
 
 type MistralQuotaChecker struct {
-	httpClient *httpclient.HttpClient
+	httpClient    *httpclient.HttpClient
+	proxyResolver ChannelProxyResolver
 }
 
 func NewMistralQuotaChecker(httpClient *httpclient.HttpClient) *MistralQuotaChecker {
 	return &MistralQuotaChecker{httpClient: httpClient}
+}
+
+func (c *MistralQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
 }
 
 func (c *MistralQuotaChecker) SupportsChannel(ch *ent.Channel) bool {
@@ -104,8 +109,8 @@ func (c *MistralQuotaChecker) SupportsChannel(ch *ent.Channel) bool {
 
 func (c *MistralQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
 	hc := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = c.httpClient.WithProxy(proxy)
 		defer hc.CloseIdleConnections()
 	}
 	// Reject all redirects so the Bearer API key is never forwarded on a 30x redirect.

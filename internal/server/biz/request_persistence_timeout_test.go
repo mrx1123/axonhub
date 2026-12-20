@@ -66,6 +66,7 @@ func TestTerminalWriteSurvivesChunkUploadDeadline(t *testing.T) {
 				ds := client.DataStorage.Create().SetName("timeout").SetDescription("timeout test").SetPrimary(false).
 					SetType(datastorage.TypeS3).SetSettings(&objects.DataStorageSettings{S3: &objects.S3{}}).
 					SetStatus(datastorage.StatusActive).SaveX(ctx)
+				storage.cacheDataStorage(ctx, ds)
 				store := &deadlineChunkStore{t: t, lateSuccess: mode == "late_upload_database_failure"}
 				storage.fsCacheMu.Lock()
 				storage.objectStoreCache[ds.ID] = store

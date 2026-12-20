@@ -125,7 +125,8 @@ func HasCommandCodeQuotaCredentials(ch *ent.Channel) bool {
 // session cookie stored on the channel settings (fallback). It is quota-only:
 // upstream inference uses the channel API key and never sees this cookie.
 type CommandCodeQuotaChecker struct {
-	httpClient *httpclient.HttpClient
+	httpClient    *httpclient.HttpClient
+	proxyResolver ChannelProxyResolver
 }
 
 func NewCommandCodeQuotaChecker(httpClient *httpclient.HttpClient) *CommandCodeQuotaChecker {
@@ -138,6 +139,10 @@ func (c *CommandCodeQuotaChecker) SupportsChannel(ch *ent.Channel) bool {
 	}
 
 	return HasCommandCodeQuotaCredentials(ch)
+}
+
+func (c *CommandCodeQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
 }
 
 func (c *CommandCodeQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
@@ -153,8 +158,8 @@ func (c *CommandCodeQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channe
 	}
 
 	hc := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = c.httpClient.WithProxy(proxy)
 	}
 
 	// Prefer the account API key: it does not expire the way the Studio session

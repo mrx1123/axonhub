@@ -154,6 +154,15 @@ models:
   ProxyConfigInput:
     model:
       - github.com/looplj/axonhub/internal/objects.ProxyConfig
+  InstanceInfo:
+    model:
+      - github.com/looplj/axonhub/internal/server/biz.InstanceInfo
+  InstanceChannelProxy:
+    model:
+      - github.com/looplj/axonhub/internal/server/biz.InstanceChannelProxyView
+  SaveInstanceChannelProxyInput:
+    model:
+      - github.com/looplj/axonhub/internal/server/biz.SaveInstanceChannelProxyInput
   CapabilityPolicy:
     model:
       - github.com/looplj/axonhub/internal/objects.CapabilityPolicy

@@ -11,15 +11,20 @@ import (
 const zaiDefaultQuotaBaseURL = "https://api.z.ai"
 
 type ZaiQuotaChecker struct {
-	httpClient *httpclient.HttpClient
+	httpClient    *httpclient.HttpClient
+	proxyResolver ChannelProxyResolver
 }
 
 func NewZaiQuotaChecker(httpClient *httpclient.HttpClient) *ZaiQuotaChecker {
 	return &ZaiQuotaChecker{httpClient: httpClient}
 }
 
+func (c *ZaiQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
+}
+
 func (c *ZaiQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
-	return collectZhipuFamilyQuota(ctx, c.httpClient, ch, "zai", zaiDefaultQuotaBaseURL+"/api/monitor/usage/quota/limit")
+	return collectZhipuFamilyQuota(ctx, c.httpClient, c.proxyResolver, ch, "zai", zaiDefaultQuotaBaseURL+"/api/monitor/usage/quota/limit")
 }
 
 func (c *ZaiQuotaChecker) SupportsChannel(ch *ent.Channel) bool {

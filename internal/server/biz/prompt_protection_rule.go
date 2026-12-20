@@ -44,22 +44,9 @@ func NewPromptProtectionRuleService(params PromptProtectionRuleServiceParams) *P
 		},
 	}
 
-	cacheMode := params.CacheConfig.Mode
-	if cacheMode == "" {
-		cacheMode = xcache.ModeMemory
-	}
-
-	watcherMode := cacheMode
-	if watcherMode == xcache.ModeTwoLevel {
-		watcherMode = watcher.ModeRedis
-	}
-
-	notifier, err := watcher.NewWatcherFromConfig[live.CacheEvent[struct{}]](watcher.Config{
-		Mode:  watcherMode,
-		Redis: params.CacheConfig.Redis,
-	}, watcher.WatcherFromConfigOptions{
-		RedisChannel: "axonhub:cache:prompt_protection_rules",
-		Buffer:       32,
+	notifier, err := watcher.NewWatcherFromConfig[live.CacheEvent[struct{}]](params.CacheConfig.WatcherConfig(), watcher.WatcherFromConfigOptions{
+		Channel: "axonhub:cache:prompt_protection_rules",
+		Buffer:  32,
 	})
 	if err != nil {
 		panic(fmt.Errorf("prompt protection rule watcher init failed: %w", err))

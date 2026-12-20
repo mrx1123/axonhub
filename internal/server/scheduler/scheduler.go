@@ -9,12 +9,19 @@ import (
 	"github.com/zhenzou/executors"
 
 	"github.com/looplj/axonhub/internal/log"
+	"github.com/looplj/axonhub/internal/pkg/watcher"
 )
 
 type Scheduler struct {
 	executor executors.ScheduledExecutor
 	tasks    map[string]*task
 	mu       sync.RWMutex
+	leader   *DBLeader
+
+	notifier     watcher.Notifier[schedulerRescheduleMessage]
+	instanceID   string
+	stopSync     func()
+	stopSyncOnce sync.Once
 }
 
 func New(exec executors.ScheduledExecutor) *Scheduler {
@@ -22,6 +29,47 @@ func New(exec executors.ScheduledExecutor) *Scheduler {
 		executor: exec,
 		tasks:    make(map[string]*task),
 	}
+}
+
+// SetLeader installs the leader elector. It must be called before the
+// scheduler starts registering tasks. A nil leader means every task runs
+// locally, which is the behavior tests and single-process embedded uses expect.
+func (s *Scheduler) SetLeader(leader *DBLeader) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.leader = leader
+}
+
+// StartLeader starts the acquire/renew loop. It is a no-op for a Scheduler
+// without a leader.
+func (s *Scheduler) StartLeader(ctx context.Context) {
+	s.mu.RLock()
+	leader := s.leader
+	s.mu.RUnlock()
+	if leader != nil {
+		leader.Start(ctx)
+	}
+}
+
+// StopLeader stops the acquire/renew loop and releases the lease.
+func (s *Scheduler) StopLeader(ctx context.Context) {
+	s.mu.RLock()
+	leader := s.leader
+	s.mu.RUnlock()
+	if leader != nil {
+		leader.Stop(ctx)
+	}
+}
+
+// IsLeader reports whether this process may run scheduled tasks.
+func (s *Scheduler) IsLeader() bool {
+	s.mu.RLock()
+	leader := s.leader
+	s.mu.RUnlock()
+	if leader == nil {
+		return true
+	}
+	return leader.IsLeader()
 }
 
 // Register schedules a task and starts its cron. Returns an error if a task
@@ -60,6 +108,23 @@ func (s *Scheduler) Register(ctx context.Context, spec TaskSpec, fn func(ctx con
 // Reschedule cancels the existing cron for the named task and re-creates it
 // with the new spec. Use this when configuration changes (timezone, cron expr).
 func (s *Scheduler) Reschedule(ctx context.Context, name string, newSpec TaskSpec) error {
+	if err := s.rescheduleLocal(ctx, name, newSpec); err != nil {
+		return err
+	}
+
+	s.mu.RLock()
+	notifier := s.notifier
+	origin := s.instanceID
+	s.mu.RUnlock()
+	if notifier != nil {
+		if err := notifier.Notify(ctx, schedulerRescheduleMessage{Origin: origin, Name: name, Spec: newSpec}); err != nil {
+			log.Warn(ctx, "scheduler: failed to broadcast reschedule", log.String("name", name), log.Cause(err))
+		}
+	}
+	return nil
+}
+
+func (s *Scheduler) rescheduleLocal(ctx context.Context, name string, newSpec TaskSpec) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -133,6 +198,12 @@ func (s *Scheduler) List() []TaskInfo {
 // Shutdown cancels all running tasks. The executor is not shut down — the
 // caller (fx lifecycle) owns that.
 func (s *Scheduler) Shutdown(_ context.Context) {
+	s.stopSyncOnce.Do(func() {
+		if s.stopSync != nil {
+			s.stopSync()
+		}
+	})
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -145,6 +216,13 @@ func (s *Scheduler) Shutdown(_ context.Context) {
 
 func (s *Scheduler) schedule(ctx context.Context, t *task) error {
 	wrapped := func(ctx context.Context) {
+		if !t.spec.RunOnFollowers && !s.IsLeader() {
+			log.Debug(ctx, "scheduler: skipping task on non-leader",
+				log.String("name", t.spec.Name),
+			)
+			return
+		}
+
 		t.mu.Lock()
 		t.lastRunAt = time.Now()
 		t.lastError = ""

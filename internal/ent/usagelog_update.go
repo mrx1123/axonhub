@@ -37,6 +37,26 @@ func (_u *UsageLogUpdate) SetUpdatedAt(v time.Time) *UsageLogUpdate {
 	return _u
 }
 
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (_u *UsageLogUpdate) SetWriteBehindKey(v string) *UsageLogUpdate {
+	_u.mutation.SetWriteBehindKey(v)
+	return _u
+}
+
+// SetNillableWriteBehindKey sets the "write_behind_key" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableWriteBehindKey(v *string) *UsageLogUpdate {
+	if v != nil {
+		_u.SetWriteBehindKey(*v)
+	}
+	return _u
+}
+
+// ClearWriteBehindKey clears the value of the "write_behind_key" field.
+func (_u *UsageLogUpdate) ClearWriteBehindKey() *UsageLogUpdate {
+	_u.mutation.ClearWriteBehindKey()
+	return _u
+}
+
 // SetPromptTokens sets the "prompt_tokens" field.
 func (_u *UsageLogUpdate) SetPromptTokens(v int64) *UsageLogUpdate {
 	_u.mutation.ResetPromptTokens()
@@ -457,6 +477,11 @@ func (_u *UsageLogUpdate) defaults() error {
 
 // check runs all checks and user-defined validators on the builder.
 func (_u *UsageLogUpdate) check() error {
+	if v, ok := _u.mutation.WriteBehindKey(); ok {
+		if err := usagelog.WriteBehindKeyValidator(v); err != nil {
+			return &ValidationError{Name: "write_behind_key", err: fmt.Errorf(`ent: validator failed for field "UsageLog.write_behind_key": %w`, err)}
+		}
+	}
 	if _u.mutation.RequestCleared() && len(_u.mutation.RequestIDs()) > 0 {
 		return errors.New(`ent: clearing a required unique edge "UsageLog.request"`)
 	}
@@ -486,6 +511,12 @@ func (_u *UsageLogUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.UpdatedAt(); ok {
 		_spec.SetField(usagelog.FieldUpdatedAt, field.TypeTime, value)
+	}
+	if value, ok := _u.mutation.WriteBehindKey(); ok {
+		_spec.SetField(usagelog.FieldWriteBehindKey, field.TypeString, value)
+	}
+	if _u.mutation.WriteBehindKeyCleared() {
+		_spec.ClearField(usagelog.FieldWriteBehindKey, field.TypeString)
 	}
 	if _u.mutation.APIKeyIDCleared() {
 		_spec.ClearField(usagelog.FieldAPIKeyID, field.TypeInt)
@@ -640,6 +671,26 @@ type UsageLogUpdateOne struct {
 // SetUpdatedAt sets the "updated_at" field.
 func (_u *UsageLogUpdateOne) SetUpdatedAt(v time.Time) *UsageLogUpdateOne {
 	_u.mutation.SetUpdatedAt(v)
+	return _u
+}
+
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (_u *UsageLogUpdateOne) SetWriteBehindKey(v string) *UsageLogUpdateOne {
+	_u.mutation.SetWriteBehindKey(v)
+	return _u
+}
+
+// SetNillableWriteBehindKey sets the "write_behind_key" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableWriteBehindKey(v *string) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetWriteBehindKey(*v)
+	}
+	return _u
+}
+
+// ClearWriteBehindKey clears the value of the "write_behind_key" field.
+func (_u *UsageLogUpdateOne) ClearWriteBehindKey() *UsageLogUpdateOne {
+	_u.mutation.ClearWriteBehindKey()
 	return _u
 }
 
@@ -1076,6 +1127,11 @@ func (_u *UsageLogUpdateOne) defaults() error {
 
 // check runs all checks and user-defined validators on the builder.
 func (_u *UsageLogUpdateOne) check() error {
+	if v, ok := _u.mutation.WriteBehindKey(); ok {
+		if err := usagelog.WriteBehindKeyValidator(v); err != nil {
+			return &ValidationError{Name: "write_behind_key", err: fmt.Errorf(`ent: validator failed for field "UsageLog.write_behind_key": %w`, err)}
+		}
+	}
 	if _u.mutation.RequestCleared() && len(_u.mutation.RequestIDs()) > 0 {
 		return errors.New(`ent: clearing a required unique edge "UsageLog.request"`)
 	}
@@ -1122,6 +1178,12 @@ func (_u *UsageLogUpdateOne) sqlSave(ctx context.Context) (_node *UsageLog, err 
 	}
 	if value, ok := _u.mutation.UpdatedAt(); ok {
 		_spec.SetField(usagelog.FieldUpdatedAt, field.TypeTime, value)
+	}
+	if value, ok := _u.mutation.WriteBehindKey(); ok {
+		_spec.SetField(usagelog.FieldWriteBehindKey, field.TypeString, value)
+	}
+	if _u.mutation.WriteBehindKeyCleared() {
+		_spec.ClearField(usagelog.FieldWriteBehindKey, field.TypeString)
 	}
 	if _u.mutation.APIKeyIDCleared() {
 		_spec.ClearField(usagelog.FieldAPIKeyID, field.TypeInt)

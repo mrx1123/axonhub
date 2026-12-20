@@ -72,10 +72,14 @@ func TestModelCacheMutationsAndTransactions(t *testing.T) {
 	cache := NewModelCacheService(ModelCacheServiceParams{Ent: client})
 	defer cache.Stop()
 	createModelLibraryPriceEntry(t, ctx, client, "old", model.StatusEnabled, objects.ModelCardCost{Input: 2})
-	item, err := cache.get(ctx, client, "old")
-	require.NoError(t, err)
+	var item *ent.Model
+	require.Eventually(t, func() bool {
+		var getErr error
+		item, getErr = cache.get(ctx, client, "old")
+		return getErr == nil
+	}, time.Second, 10*time.Millisecond)
 
-	_, err = cache.get(ctx, client, "new")
+	_, err := cache.get(ctx, client, "new")
 	require.True(t, ent.IsNotFound(err))
 	var reads atomic.Int32
 	client.Model.Intercept(intercept.Func(func(context.Context, intercept.Query) error {
@@ -105,8 +109,10 @@ func TestModelCacheMutationsAndTransactions(t *testing.T) {
 	}
 	_, err = cache.get(ctx, client, "old")
 	require.True(t, ent.IsNotFound(err), "rename must remove the old key")
-	_, err = cache.get(ctx, client, "new")
-	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		_, getErr := cache.get(ctx, client, "new")
+		return getErr == nil
+	}, time.Second, 10*time.Millisecond)
 	_, err = client.Model.Update().Where(model.ID(item.ID)).SetStatus(model.StatusArchived).Save(ctx)
 	require.NoError(t, err)
 	channels := &ChannelService{AbstractService: &AbstractService{db: client}, modelCache: cache}
@@ -201,7 +207,9 @@ func TestModelCacheTTLAndLoadErrors(t *testing.T) {
 	_, err = reader.get(ctx, client, "ttl")
 	require.Error(t, err)
 	fail = false
-	item, err = reader.get(ctx, client, "ttl")
-	require.NoError(t, err, "a database error must not become a negative cache entry")
-	require.Equal(t, "changed", item.Name)
+	require.Eventually(t, func() bool {
+		var getErr error
+		item, getErr = reader.get(ctx, client, "ttl")
+		return getErr == nil && item.Name == "changed"
+	}, time.Second, 10*time.Millisecond, "a database error must not become a negative cache entry")
 }

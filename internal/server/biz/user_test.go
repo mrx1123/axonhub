@@ -1291,6 +1291,7 @@ func TestUpdateUserStatusDeactivatedDisablesOnlyPersonalAPIKeys(t *testing.T) {
 		Save(ctx)
 	require.NoError(t, err)
 
+	apiKeyService.APIKeyCache.Set(buildAPIKeyCacheKey(personalKey.Key), personalKey)
 	cachedKey, err := apiKeyService.GetAPIKey(ctx, personalKey.Key)
 	require.NoError(t, err)
 	require.Equal(t, apikey.StatusEnabled, cachedKey.Status)
@@ -1908,6 +1909,7 @@ func TestDeleteUserArchivesOnlyPersonalAPIKeysAndInvalidatesCache(t *testing.T) 
 	require.NoError(t, err)
 
 	// Prime the cache with the enabled value before deleting the user.
+	apiKeyService.APIKeyCache.Set(buildAPIKeyCacheKey(targetKey.Key), targetKey)
 	cachedKey, err := apiKeyService.GetAPIKey(ctx, targetKey.Key)
 	require.NoError(t, err)
 	require.Equal(t, apikey.StatusEnabled, cachedKey.Status)

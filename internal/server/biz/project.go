@@ -4,11 +4,15 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.uber.org/fx"
 	"go.uber.org/zap"
+	"golang.org/x/sync/singleflight"
 
+	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/apikey"
@@ -37,6 +41,116 @@ type ProjectService struct {
 
 	ProjectCache        xcache.Cache[xcache.Entry[ent.Project]]
 	permissionValidator *PermissionValidator
+
+	staleMu   sync.RWMutex
+	stale     map[string]xcache.Entry[ent.Project]
+	refreshSF singleflight.Group
+
+	startOnce         sync.Once
+	reconcileStopOnce sync.Once
+	reconcileStopCh   chan struct{}
+	warmed            atomic.Bool
+}
+
+// projectReconcileInterval bounds how long a node's project cache can stay
+// stale when no invalidation event reaches it. Freshness relies on events and
+// this periodic comparison, not on a short memory TTL.
+const projectReconcileInterval = 60 * time.Second
+
+// Start warms the project cache and then reconciles it with the database on a
+// fixed interval. Projects are read on every API-key-authenticated request, so
+// a cold chain miss (remote Redis read plus DB query) would otherwise land on
+// the first request after a restart.
+func (s *ProjectService) Start() {
+	s.startOnce.Do(func() {
+		if s.db == nil || s.reconcileStopCh != nil {
+			return
+		}
+
+		s.reconcileStopCh = make(chan struct{})
+		ctx := context.Background()
+
+		s.reconcile(ctx)
+		s.warmed.Store(true)
+
+		go func() {
+			run := func() {
+				defer func() {
+					if rec := recover(); rec != nil {
+						log.Error(ctx, "project cache reconcile panicked", log.Any("panic", rec))
+					}
+				}()
+
+				s.reconcile(ctx)
+			}
+
+			ticker := time.NewTicker(projectReconcileInterval)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-s.reconcileStopCh:
+					return
+				case <-ticker.C:
+					run()
+				}
+			}
+		}()
+	})
+}
+
+// Stop halts the reconcile loop. Safe to call more than once.
+func (s *ProjectService) Stop() {
+	s.reconcileStopOnce.Do(func() {
+		if s.reconcileStopCh != nil {
+			close(s.reconcileStopCh)
+		}
+	})
+}
+
+// reconcile refreshes project cache entries whose database row changed.
+// Unchanged projects are skipped, so the steady-state cost is one query per
+// interval and no cache writes.
+func (s *ProjectService) reconcile(ctx context.Context) {
+	if s.entFromContext(ctx) == nil {
+		return
+	}
+
+	projects, err := authz.RunAsHost(ctx, s.entFromContext(ctx), "project-cache-reconcile", func(hostCtx context.Context) ([]*ent.Project, error) {
+		return ent.FromContext(hostCtx).Project.Query().Limit(10000).All(hostCtx)
+	})
+	if err != nil {
+		log.Warn(ctx, "project cache reconcile: query failed", log.Cause(err))
+		return
+	}
+
+	refreshed := 0
+
+	for _, proj := range projects {
+		key := buildProjectCacheKey(proj.ID)
+
+		if entry, err := s.ProjectCache.Get(ctx, key); err == nil && !entry.IsExpired() && !entry.IsEmpty &&
+			entry.Value.UpdatedAt.Equal(proj.UpdatedAt) {
+			s.rememberProjectEntry(key, entry)
+
+			continue
+		}
+
+		cached := xcache.NewEntry(*proj, 0)
+		if err := s.ProjectCache.Set(ctx, key, *cached); err != nil {
+			log.Warn(ctx, "project cache reconcile: cache set failed",
+				log.Int("project_id", proj.ID), log.Cause(err))
+
+			continue
+		}
+
+		s.rememberProjectEntry(key, *cached)
+		refreshed++
+	}
+
+	log.Info(ctx, "project cache reconciled",
+		log.Int("projects", len(projects)),
+		log.Int("refreshed", refreshed))
 }
 
 func NewProjectService(params ProjectServiceParams) *ProjectService {
@@ -154,6 +268,8 @@ func (s *ProjectService) CreateProject(ctx context.Context, input ent.CreateProj
 		return nil, fmt.Errorf("failed to assign user to project: %w", err)
 	}
 
+	s.cacheProject(ctx, proj)
+
 	return proj, nil
 }
 
@@ -173,8 +289,7 @@ func (s *ProjectService) UpdateProject(ctx context.Context, id int, input ent.Up
 		return nil, fmt.Errorf("failed to update project: %w", err)
 	}
 
-	// Invalidate cache
-	s.invalidateProjectCache(ctx, id)
+	s.cacheProject(ctx, project)
 
 	return project, nil
 }
@@ -182,19 +297,43 @@ func (s *ProjectService) UpdateProject(ctx context.Context, id int, input ent.Up
 func (s *ProjectService) GetProjectByID(ctx context.Context, id int) (*ent.Project, error) {
 	cacheKey := buildProjectCacheKey(id)
 
-	// Try to get from cache
+	// Try to get from cache. An entry whose freshness marker elapsed is
+	// stale-while-revalidate: return the last known value and refresh it in
+	// the background rather than making the request wait for the database.
 	if entry, err := s.ProjectCache.Get(ctx, cacheKey); err == nil {
-		if !entry.IsExpired() {
-			if entry.IsEmpty {
-				return nil, fmt.Errorf("failed to get project: %w (id: %d)", ErrProjectNotFound, id)
-			}
-
-			// Guard against stale cache entries from older versions
-			// (e.g., cache stored bare ent.Project instead of xcache.Entry[ent.Project]).
-			if entry.Value.ID != 0 {
-				return &entry.Value, nil
-			}
+		s.rememberProjectEntry(cacheKey, entry)
+		if entry.IsExpired() {
+			s.refreshProjectAsync(ctx, id, cacheKey)
 		}
+
+		if entry.IsEmpty {
+			return nil, fmt.Errorf("failed to get project: %w (id: %d)", ErrProjectNotFound, id)
+		}
+
+		// Guard against stale cache entries from older versions
+		// (e.g., cache stored bare ent.Project instead of xcache.Entry[ent.Project]).
+		if entry.Value.ID != 0 {
+			return &entry.Value, nil
+		}
+	}
+
+	if entry, ok := s.staleProjectEntry(cacheKey); ok {
+		s.refreshProjectAsync(ctx, id, cacheKey)
+
+		if entry.IsEmpty {
+			return nil, fmt.Errorf("failed to get project: %w (id: %d)", ErrProjectNotFound, id)
+		}
+		if entry.Value.ID != 0 {
+			return &entry.Value, nil
+		}
+	}
+
+	// A started service has a warmed cache. A cold miss must not wait for the
+	// remote database: trigger an async fill and report a local miss. Callers
+	// retry/observe the project once the background refresh lands.
+	if s.warmed.Load() && s.ProjectCache.GetType() != "noop" {
+		s.refreshProjectAsync(ctx, id, cacheKey)
+		return nil, fmt.Errorf("failed to get project: %w (id: %d)", ErrProjectNotFound, id)
 	}
 
 	client := s.entFromContext(ctx)
@@ -208,6 +347,7 @@ func (s *ProjectService) GetProjectByID(ctx context.Context, id int) (*ent.Proje
 		if ent.IsNotFound(err) {
 			emptyEntry := xcache.NewEmptyEntry[ent.Project](negativeCacheTTL)
 			_ = s.ProjectCache.Set(ctx, cacheKey, *emptyEntry)
+			s.rememberProjectEntry(cacheKey, *emptyEntry)
 
 			return nil, fmt.Errorf("failed to get project: %w (id: %d)", ErrProjectNotFound, id)
 		}
@@ -220,9 +360,99 @@ func (s *ProjectService) GetProjectByID(ctx context.Context, id int) (*ent.Proje
 	err = s.ProjectCache.Set(ctx, cacheKey, *entry)
 	if err != nil {
 		log.Warn(ctx, "failed to cache project", zap.Error(err))
+	} else {
+		s.rememberProjectEntry(cacheKey, *entry)
 	}
 
 	return proj, nil
+}
+
+// cacheProject stores a project entity already returned by a local mutation,
+// avoiding a cold database lookup on the next request.
+func (s *ProjectService) cacheProject(ctx context.Context, proj *ent.Project) {
+	if proj == nil {
+		return
+	}
+	cacheKey := buildProjectCacheKey(proj.ID)
+	entry := xcache.NewEntry(*proj, 0)
+	if err := s.ProjectCache.Set(ctx, cacheKey, *entry); err != nil {
+		log.Warn(ctx, "failed to cache project", zap.Error(err))
+		return
+	}
+	s.rememberProjectEntry(cacheKey, *entry)
+}
+
+func (s *ProjectService) staleProjectEntry(cacheKey string) (xcache.Entry[ent.Project], bool) {
+	if s.ProjectCache.GetType() == "noop" {
+		return xcache.Entry[ent.Project]{}, false
+	}
+
+	s.staleMu.RLock()
+	defer s.staleMu.RUnlock()
+
+	entry, ok := s.stale[cacheKey]
+
+	return entry, ok
+}
+
+func (s *ProjectService) rememberProjectEntry(cacheKey string, entry xcache.Entry[ent.Project]) {
+	if s.ProjectCache.GetType() == "noop" {
+		return
+	}
+
+	s.staleMu.Lock()
+	if s.stale == nil {
+		s.stale = make(map[string]xcache.Entry[ent.Project])
+	}
+	s.stale[cacheKey] = entry
+	s.staleMu.Unlock()
+}
+
+func (s *ProjectService) forgetProjectEntry(cacheKey string) {
+	s.staleMu.Lock()
+	delete(s.stale, cacheKey)
+	s.staleMu.Unlock()
+}
+
+// refreshProjectAsync reloads one project off the request path. Concurrent
+// stale reads share a refresh, and the context keeps the request's ent client
+// and authorization values while dropping its cancellation.
+func (s *ProjectService) refreshProjectAsync(ctx context.Context, id int, cacheKey string) {
+	s.refreshSF.DoChan(cacheKey, func() (any, error) {
+		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+
+		client := s.entFromContext(refreshCtx)
+		if client == nil {
+			return nil, nil
+		}
+
+		proj, err := client.Project.Get(refreshCtx, id)
+		if err != nil {
+			if ent.IsNotFound(err) {
+				emptyEntry := xcache.NewEmptyEntry[ent.Project](negativeCacheTTL)
+				_ = s.ProjectCache.Set(refreshCtx, cacheKey, *emptyEntry)
+				s.rememberProjectEntry(cacheKey, *emptyEntry)
+			} else {
+				log.Warn(refreshCtx, "project cache background refresh failed",
+					log.Int("project_id", id), log.Cause(err))
+			}
+
+			return nil, nil
+		}
+
+		entry := xcache.NewEntry(*proj, 0)
+		if err := s.ProjectCache.Set(refreshCtx, cacheKey, *entry); err != nil {
+			log.Warn(refreshCtx, "project cache background set failed",
+				log.Int("project_id", id), log.Cause(err))
+
+			return nil, nil
+		}
+
+		s.rememberProjectEntry(cacheKey, *entry)
+
+		return nil, nil
+	})
 }
 
 // UpdateProjectProfiles updates the profiles of a project.
@@ -241,8 +471,7 @@ func (s *ProjectService) UpdateProjectProfiles(ctx context.Context, id int, prof
 		return nil, fmt.Errorf("failed to update project profiles: %w", err)
 	}
 
-	// Invalidate cache
-	s.invalidateProjectCache(ctx, id)
+	s.cacheProject(ctx, proj)
 
 	return proj, nil
 }
@@ -300,8 +529,7 @@ func (s *ProjectService) UpdateProjectStatus(ctx context.Context, id int, status
 		return nil, fmt.Errorf("failed to update project status: %w", err)
 	}
 
-	// Invalidate cache
-	s.invalidateProjectCache(ctx, id)
+	s.cacheProject(ctx, proj)
 
 	return proj, nil
 }
@@ -313,6 +541,7 @@ func buildProjectCacheKey(id int) string {
 // invalidateProjectCache removes a project from cache.
 func (s *ProjectService) invalidateProjectCache(ctx context.Context, id int) {
 	cacheKey := buildProjectCacheKey(id)
+	s.forgetProjectEntry(cacheKey)
 	_ = s.ProjectCache.Delete(ctx, cacheKey)
 }
 

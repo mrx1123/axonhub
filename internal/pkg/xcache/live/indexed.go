@@ -65,7 +65,8 @@ type IndexedCache[K comparable, V any] struct {
 	// small (e.g. models, API keys), not unbounded or caller-controlled keys.
 	epochs map[K]uint64
 
-	sf singleflight.Group
+	sf       singleflight.Group
+	reloadSF singleflight.Group
 
 	opts  IndexedOptions[K, V]
 	inner *Cache[struct{}] // only for periodic refresh scheduling
@@ -109,6 +110,11 @@ type IndexedOptions[K comparable, V any] struct {
 	// Defaults to the same value as live.Cache (500ms) when not set.
 	DebounceDelay time.Duration
 
+	// InstanceID identifies this cache instance for events that carry Origin.
+	// When an invalidation event originated locally, the local mutation has
+	// already updated the cache, so the watcher ignores its own echo.
+	InstanceID string
+
 	// Watcher can be used to trigger cross-instance cache operations on demand.
 	// Supports all event types:
 	//   - EventRefresh: incremental refresh with time comparison
@@ -151,12 +157,10 @@ func NewIndexedCache[K comparable, V any](opts IndexedOptions[K, V]) *IndexedCac
 		}
 
 		if len(items) == 0 {
-			ic.CleanupExpired()
 			return struct{}{}, newUpdateTime, false, nil
 		}
 
 		ic.applyRefresh(items, epochs)
-		ic.CleanupExpired()
 
 		log.Info(ctx, "indexed cache incremental refresh completed",
 			log.String("name", opts.Name),
@@ -230,10 +234,11 @@ func (c *IndexedCache[K, V]) applyRefresh(items []V, epochs map[K]uint64) {
 	}
 }
 
-// Get retrieves a value by key.
-// If not in cache and LoadOneFunc is configured, it will load from source.
-// Returns the value and nil error if found or loaded successfully.
-// Returns zero value and error if not found or load fails.
+// Get retrieves a value by key from the local cache only.
+// A missing (cold) key schedules a single background load and immediately
+// returns ErrKeyNotFound; an expired key serves its last known value (including
+// a cached miss) and refreshes in the background. Callers on a request path
+// never wait for the remote source, whether the entry is missing or expired.
 func (c *IndexedCache[K, V]) Get(ctx context.Context, key K) (V, error) {
 	// Fast path: check cache first
 	c.mu.RLock()
@@ -242,15 +247,11 @@ func (c *IndexedCache[K, V]) Get(ctx context.Context, key K) (V, error) {
 
 	if ok {
 		if item.IsExpired() {
-			c.mu.Lock()
-
-			if current, exists := c.index[key]; exists && current.IsExpired() {
-				delete(c.index, key)
-			}
-
-			c.mu.Unlock()
-
-			return c.loadOne(ctx, key)
+			// Stale-while-revalidate: serve the last known value (including a
+			// cached miss) and refresh from the source in the background. A
+			// request must never wait for a remote database just because an
+			// entry aged out.
+			c.refreshAsync(ctx, key)
 		}
 
 		if item.isEmpty {
@@ -261,7 +262,32 @@ func (c *IndexedCache[K, V]) Get(ctx context.Context, key K) (V, error) {
 		return item.value, nil
 	}
 
-	return c.loadOne(ctx, key)
+	// Cold miss: warm the entry asynchronously and let the caller handle a
+	// local miss immediately. This keeps unknown keys/models and entries
+	// invalidated by watcher events off the synchronous remote-DB path.
+	c.refreshAsync(ctx, key)
+
+	var zero V
+	return zero, ErrKeyNotFound
+}
+
+// refreshAsync reloads an expired or missing key in the background. Concurrent
+// reads share one refresh through reloadSF; the load itself is detached from
+// the request cancellation so completing the response cannot abort it.
+func (c *IndexedCache[K, V]) refreshAsync(ctx context.Context, key K) {
+	c.reloadSF.DoChan(c.sfKey(key), func() (any, error) {
+		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+
+		if _, err := c.loadOne(refreshCtx, key); err != nil && !errors.Is(err, ErrKeyNotFound) {
+			log.Warn(refreshCtx, "indexed cache async refresh failed",
+				log.String("name", c.opts.Name),
+				log.Any("key", key),
+				log.Cause(err))
+		}
+
+		return nil, nil
+	})
 }
 
 // GetCached retrieves a value only from cache, without loading from source.
@@ -278,14 +304,8 @@ func (c *IndexedCache[K, V]) GetCached(key K) (V, bool) {
 	}
 
 	if item.IsExpired() {
-		c.mu.Lock()
-
-		if current, exists := c.index[key]; exists && current.IsExpired() {
-			delete(c.index, key)
-		}
-
-		c.mu.Unlock()
-
+		// Leave the stale item in place so a later Get can serve it while a
+		// background refresh runs.
 		var zero V
 
 		return zero, false
@@ -404,6 +424,7 @@ func (c *IndexedCache[K, V]) Invalidate(key K) {
 	// Detach the in-flight load: its result predates this invalidation, so later
 	// callers must start their own load instead of sharing it.
 	c.sf.Forget(c.sfKey(key))
+	c.reloadSF.Forget(c.sfKey(key))
 	c.mu.Unlock()
 
 	log.Debug(context.Background(), "indexed cache invalidated",
@@ -421,13 +442,18 @@ func (c *IndexedCache[K, V]) Reload(ctx context.Context, key K) (V, error) {
 }
 
 // Set manually sets a value in the cache with TTL.
-// Useful for updating cache after mutations without reloading.
+// Useful for updating cache after mutations without reloading. It supersedes
+// any in-flight load started before the write, so a stale load cannot overwrite
+// the manually set value or publish a negative entry afterward.
 func (c *IndexedCache[K, V]) Set(key K, value V) {
 	c.mu.Lock()
+	c.epochs[key]++
 	c.index[key] = &cacheItem[V]{
 		value:    value,
 		expireAt: c.calcExpireAt(),
 	}
+	c.sf.Forget(c.sfKey(key))
+	c.reloadSF.Forget(c.sfKey(key))
 	c.mu.Unlock()
 }
 
@@ -512,10 +538,16 @@ func (c *IndexedCache[K, V]) watchWorker(ch <-chan CacheEvent[K]) {
 
 			switch event.Type {
 			case EventForceRefresh:
+				if event.Origin != "" && event.Origin == c.opts.InstanceID {
+					continue
+				}
 				if c.inner != nil {
 					c.inner.TriggerForceAsyncReload()
 				}
 			case EventRefresh:
+				if event.Origin != "" && event.Origin == c.opts.InstanceID {
+					continue
+				}
 				if c.inner != nil {
 					if event.UpdatedAt.IsZero() {
 						c.inner.TriggerAsyncReload()
@@ -528,8 +560,17 @@ func (c *IndexedCache[K, V]) watchWorker(ch <-chan CacheEvent[K]) {
 					}
 				}
 			case EventInvalidateKeys:
+				if event.Origin != "" && event.Origin == c.opts.InstanceID {
+					continue
+				}
 				for _, key := range event.Keys {
 					c.Invalidate(key)
+				}
+				// Invalidation removed the old value; proactively reload the
+				// changed rows with an incremental refresh so the cache is warm
+				// again without making the next request wait for the database.
+				if c.inner != nil {
+					c.inner.TriggerAsyncReload()
 				}
 			case EventReloadKeys:
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

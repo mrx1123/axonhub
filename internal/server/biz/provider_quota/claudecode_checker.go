@@ -27,6 +27,7 @@ import (
 
 type ClaudeCodeQuotaChecker struct {
 	httpClient       *httpclient.HttpClient
+	proxyResolver    ChannelProxyResolver
 	resetMu          sync.Mutex
 	pending          map[string]claudePendingReset
 	pendingByChannel map[int]string
@@ -36,6 +37,9 @@ func NewClaudeCodeQuotaChecker(httpClient *httpclient.HttpClient) *ClaudeCodeQuo
 	return &ClaudeCodeQuotaChecker{httpClient: httpClient}
 }
 
+func (c *ClaudeCodeQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
+}
 func (c *ClaudeCodeQuotaChecker) checkQuotaFromHeaders(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
 	// Verify credentials
 	if ch.Credentials.OAuth == nil && strings.TrimSpace(ch.Credentials.APIKey) == "" {
@@ -86,8 +90,8 @@ func (c *ClaudeCodeQuotaChecker) checkQuotaFromHeaders(ctx context.Context, ch *
 
 	// Use proxy-configured HTTP client if available
 	httpClient := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		httpClient = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		httpClient = c.httpClient.WithProxy(proxy)
 	}
 
 	httpResponse, err := httpClient.Do(ctx, httpRequest)

@@ -405,3 +405,17 @@ func startRealtimeTestWorker(t *testing.T, name string, worker func()) {
 		worker()
 	}()
 }
+
+func TestRealtimeLimiterMemoryModeIgnoresRedisConfig(t *testing.T) {
+	h := &RealtimeHandlers{
+		cache:    xcache.Config{Mode: xcache.ModeMemory, Redis: xredis.Config{Addr: "127.0.0.1:1"}},
+		sessions: map[uint64]context.CancelFunc{},
+		drained:  make(chan struct{}),
+	}
+	close(h.drained)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	admission, err := h.limiter(ctx, rt.Config{Limits: rt.Limits{Global: 1, Project: 1, APIKey: 1, Channel: 1, ConnectionsPerMinute: 1}})
+	require.NoError(t, err)
+	require.NotNil(t, admission)
+}

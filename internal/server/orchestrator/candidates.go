@@ -67,6 +67,8 @@ type CandidateSelector interface {
 type PreviousChannelProvider interface {
 	GetPreviousChannelID(ctx context.Context, traceID int) (int, error)
 	GetPreviousChannelIDByThread(ctx context.Context, threadID int) (int, error)
+	GetPreviousChannelIDByTraceKey(ctx context.Context, traceID string) (int, error)
+	GetPreviousChannelIDByThreadKey(ctx context.Context, threadID string) (int, error)
 }
 
 // associationCacheEntry stores cached association resolution results.
@@ -875,29 +877,50 @@ func (s *LoadBalancedSelector) resolveStickyChannelID(
 		return false
 	}
 
+	traceExternalID := ""
+	traceID := 0
 	if trace, ok := contexts.GetTrace(ctx); ok && trace != nil {
-		channelID, err := s.previousChannelProvider.GetPreviousChannelID(ctx, trace.ID)
+		traceExternalID = trace.TraceID
+		traceID = trace.ID
+	}
+	if traceExternalID != "" {
+		channelID, err := s.previousChannelProvider.GetPreviousChannelIDByTraceKey(ctx, traceExternalID)
 		if err != nil {
-			log.Warn(ctx, "failed to get previous trace channel", log.Int("trace_id", trace.ID), log.Cause(err))
+			log.Warn(ctx, "failed to get previous trace channel", log.String("trace_id", traceExternalID), log.Cause(err))
+		} else if hasCandidate(channelID) {
+			return channelID, true
+		}
+	} else if traceID != 0 {
+		channelID, err := s.previousChannelProvider.GetPreviousChannelID(ctx, traceID)
+		if err != nil {
+			log.Warn(ctx, "failed to get previous trace channel", log.Int("trace_id", traceID), log.Cause(err))
 		} else if hasCandidate(channelID) {
 			return channelID, true
 		}
 	}
 
+	threadExternalID := ""
 	threadID := 0
 	if thread, ok := contexts.GetThread(ctx); ok && thread != nil {
+		threadExternalID = thread.ThreadID
 		threadID = thread.ID
 	} else if trace, ok := contexts.GetTrace(ctx); ok && trace != nil {
 		threadID = trace.ThreadID
 	}
 
-	if threadID == 0 {
+	var (
+		channelID int
+		err       error
+	)
+	if threadExternalID != "" {
+		channelID, err = s.previousChannelProvider.GetPreviousChannelIDByThreadKey(ctx, threadExternalID)
+	} else if threadID != 0 {
+		channelID, err = s.previousChannelProvider.GetPreviousChannelIDByThread(ctx, threadID)
+	} else {
 		return 0, false
 	}
-
-	channelID, err := s.previousChannelProvider.GetPreviousChannelIDByThread(ctx, threadID)
 	if err != nil {
-		log.Warn(ctx, "failed to get previous thread channel", log.Int("thread_id", threadID), log.Cause(err))
+		log.Warn(ctx, "failed to get previous thread channel", log.String("thread_id", threadExternalID), log.Int("thread_id_int", threadID), log.Cause(err))
 		return 0, false
 	}
 

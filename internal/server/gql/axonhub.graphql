@@ -2,6 +2,9 @@ scalar JSONRawMessage
 scalar JSONRawMessageInput
 scalar Decimal
 scalar DecimalInput
+# Needed when ent schema generation skips internal tables and omits builtin scalars.
+scalar Time
+scalar Map
 
 type ModelMapping {
   from: String!
@@ -150,6 +153,31 @@ input ProxyConfigInput {
   username: String
   password: String
   disableConnectionReuse: Boolean
+}
+
+# Current instance identity, used by the channel proxy dialog to show which
+# instance an override applies to.
+type InstanceInfo {
+  instanceId: String!
+  serverName: String!
+}
+
+# This instance's channel proxy override. The password is never returned;
+# hasPassword tells the UI whether an empty password keeps a stored secret.
+type InstanceChannelProxy {
+  instanceId: String!
+  channelID: ID!
+  proxy: ProxyConfig!
+  hasPassword: Boolean!
+  version: Int!
+  updatedAt: Time!
+  updatedBy: String!
+}
+
+input SaveInstanceChannelProxyInput {
+  channelID: ID!
+  proxy: ProxyConfigInput!
+  expectedVersion: Int
 }
 
 type RetryableErrorPattern {
@@ -1308,4 +1336,12 @@ extend type Query {
   Returns quota usage for profiles that have quota enabled for an API key.
   """
   apiKeyQuotaUsages(apiKeyId: ID!): [APIKeyProfileQuotaUsage!]!
+
+  instanceInfo: InstanceInfo!
+  instanceChannelProxy(channelID: ID!): InstanceChannelProxy
+}
+
+extend type Mutation {
+  saveInstanceChannelProxy(input: SaveInstanceChannelProxyInput!): InstanceChannelProxy!
+  deleteInstanceChannelProxy(channelID: ID!, expectedVersion: Int): Boolean!
 }

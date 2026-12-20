@@ -28,6 +28,9 @@ type TaskSpec struct {
 	CronExpr    string        // cron expression, e.g. "0 2 * * *"; used when FixRate == 0
 	FixRate     time.Duration // fixed-rate interval; used when CronExpr is empty
 	Timezone    string        // IANA timezone name; empty defaults to UTC (cron only)
+	// RunOnFollowers keeps instance-local caches fresh on every replica. All
+	// other tasks run only on the elected leader.
+	RunOnFollowers bool
 }
 
 // TaskInfo represents the current runtime state of a task.

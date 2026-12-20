@@ -64,29 +64,30 @@ func NewEntClient(cfg Config) *ent.Client {
 	client := ent.NewClient(opts...)
 
 	if !cfg.DisableAutoMigration {
-		// Purge rows for provider types removed from the enum before the
-		// schema DDL runs: on MySQL/TiDB the enum removal rewrites the
-		// column and a surviving 'wafer' row would abort the ALTER (strict
-		// mode) or be truncated.
-		if err := cleanupRemovedProviderQuotaTypes(context.Background(), masterDB, cfg.Dialect); err != nil {
-			panic(err)
-		}
+		err = withMigrationLock(context.Background(), cfg.Dialect, masterDB, func() error {
+			// Purge rows for provider types removed from the enum before the
+			// schema DDL runs: on MySQL/TiDB the enum removal rewrites the
+			// column and a surviving 'wafer' row would abort the ALTER (strict
+			// mode) or be truncated.
+			if err := cleanupRemovedProviderQuotaTypes(context.Background(), masterDB, cfg.Dialect); err != nil {
+				return err
+			}
 
-		err = client.Schema.Create(
-			context.Background(),
-			migrate.WithGlobalUniqueID(false),
-			migrate.WithForeignKeys(false),
-			migrate.WithDropIndex(true),
-			migrate.WithDropColumn(true),
-			schema.WithHooks(schemahook.V0_3_0),
-			filterEquivalentDefaultChanges(),
-		)
+			if err := client.Schema.Create(
+				context.Background(),
+				migrate.WithGlobalUniqueID(false),
+				migrate.WithForeignKeys(false),
+				migrate.WithDropIndex(true),
+				migrate.WithDropColumn(true),
+				schema.WithHooks(schemahook.V0_3_0),
+				filterEquivalentDefaultChanges(),
+			); err != nil {
+				return err
+			}
+
+			return datamigrate.NewMigrator(client).Run(context.Background())
+		})
 		if err != nil {
-			panic(err)
-		}
-
-		migrator := datamigrate.NewMigrator(client)
-		if err := migrator.Run(context.Background()); err != nil {
 			panic(err)
 		}
 	}

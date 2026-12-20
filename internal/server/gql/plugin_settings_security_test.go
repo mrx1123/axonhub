@@ -19,6 +19,7 @@ func TestAdminGraphQLProtectsCredentialsAndRoleAssignments(t *testing.T) {
 	readerKey := fx.db.APIKey.Create().SetName("Metadata reader").SetKey("test-reader-credential").
 		SetUserID(fx.readerID).SetProjectID(projectKey.ProjectID).SetType(apikey.TypeServiceAccount).
 		SetScopes([]string{"read_api_keys"}).SaveX(fx.setupCtx)
+	fx.apiKeySvc.CacheAPIKey(readerKey)
 	keyID := fmt.Sprintf("gid://axonhub/APIKey/%d", projectKey.ID)
 	query := fmt.Sprintf(`{ node(id: %q) { ... on APIKey { name key } } }`, keyID)
 

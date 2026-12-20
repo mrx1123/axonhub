@@ -121,14 +121,19 @@ func getProxyConfig(channelSettings *objects.ChannelSettings) *httpclient.ProxyC
 	return channelSettings.Proxy
 }
 
-// getHttpClient returns the injected default HTTP client when no custom proxy is configured,
+// getHttpClientWithLookup returns the injected default HTTP client when no proxy is configured,
 // or creates a new one with proxy support (inheriting TLS settings from the default client).
-func (svc *ChannelService) getHttpClient(channelSettings *objects.ChannelSettings) *httpclient.HttpClient {
-	if channelSettings == nil || channelSettings.Proxy == nil {
+func (svc *ChannelService) getHttpClientWithLookup(lookup channelProxyLookup, channelID int, channelSettings *objects.ChannelSettings) *httpclient.HttpClient {
+	proxy := lookup(channelID, channelSettings)
+	if proxy == nil {
 		return svc.httpClient
 	}
 
-	return svc.httpClient.WithProxy(channelSettings.Proxy)
+	return svc.httpClient.WithProxy(proxy)
+}
+
+func (svc *ChannelService) getHttpClient(channelID int, channelSettings *objects.ChannelSettings) *httpclient.HttpClient {
+	return svc.getHttpClientWithLookup(svc.snapshotChannelProxyLookup, channelID, channelSettings)
 }
 
 // buildChannel creates a Channel with precomputed caches (transformer is set separately).
@@ -225,7 +230,11 @@ func BuildOutboundByAPIFormat(ch *Channel, apiFormat string) (transformer.Outbou
 // compatibility. Additional default endpoints are peer capability surfaces for
 // the same channel type, each bound to exactly one API format.
 func (svc *ChannelService) buildChannelWithOutbounds(c *ent.Channel, apiKeyOverride ...string) (*Channel, error) {
-	ch, err := svc.buildChannelWithTransformer(c, apiKeyOverride...)
+	return svc.buildChannelWithOutboundsUsing(c, svc.snapshotChannelProxyLookup, apiKeyOverride...)
+}
+
+func (svc *ChannelService) buildChannelWithOutboundsUsing(c *ent.Channel, lookup channelProxyLookup, apiKeyOverride ...string) (*Channel, error) {
+	ch, err := svc.buildChannelWithTransformerUsing(c, lookup, apiKeyOverride...)
 	if err != nil {
 		return nil, err
 	}
@@ -875,6 +884,10 @@ func validateCommandCodeBaseURL(rawURL string) error {
 
 //nolint:maintidx // Checked.
 func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOverride ...string) (*Channel, error) {
+	return svc.buildChannelWithTransformerUsing(c, svc.snapshotChannelProxyLookup, apiKeyOverride...)
+}
+
+func (svc *ChannelService) buildChannelWithTransformerUsing(c *ent.Channel, lookup channelProxyLookup, apiKeyOverride ...string) (*Channel, error) {
 	// Validate credentials early so we can fail fast without constructing HTTP clients/transformers.
 	//
 	// NOTE: "enabled" keys excludes keys that were explicitly disabled for this channel.
@@ -942,7 +955,7 @@ func (svc *ChannelService) buildChannelWithTransformer(c *ent.Channel, apiKeyOve
 		}
 	}
 
-	httpClient := svc.getHttpClient(c.Settings)
+	httpClient := svc.getHttpClientWithLookup(lookup, c.ID, c.Settings)
 	if isCommandCodeChannelType(c.Type) {
 		if err := validateCommandCodeBaseURL(c.BaseURL); err != nil {
 			return nil, err

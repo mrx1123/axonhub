@@ -51,8 +51,9 @@ type OpenCodeGoUsageWindow struct {
 // OpenCodeGoQuotaChecker fetches OpenCode Go quota status from the official
 // usage API using the channel's upstream API key.
 type OpenCodeGoQuotaChecker struct {
-	httpClient *httpclient.HttpClient
-	now        func() time.Time
+	httpClient    *httpclient.HttpClient
+	now           func() time.Time
+	proxyResolver ChannelProxyResolver
 }
 
 // NewOpenCodeGoQuotaChecker creates a checker with the shared HTTP client.
@@ -66,6 +67,10 @@ func NewOpenCodeGoQuotaChecker(httpClient *httpclient.HttpClient) *OpenCodeGoQuo
 // CheckQuota fetches and parses OpenCode Go usage for every configured API key.
 // Non-2xx responses surface as per-key errors from the HTTP client with their
 // status code.
+func (c *OpenCodeGoQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
+}
+
 func (c *OpenCodeGoQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
 	return CollectAPIKeyQuotas(ctx, ch, opencodeGoProviderType, c.now(), c.checkAPIKeyQuota)
 }
@@ -80,8 +85,8 @@ func (c *OpenCodeGoQuotaChecker) checkAPIKeyQuota(ctx context.Context, ch *ent.C
 		Build()
 
 	hc := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = c.httpClient.WithProxy(proxy)
 	}
 
 	resp, err := hc.Do(ctx, request)

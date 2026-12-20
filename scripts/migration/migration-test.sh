@@ -423,7 +423,7 @@ build_current_binary() {
     print_info "Building current branch binary..." >&2
     cd "$PROJECT_ROOT"
     
-    if ! go build -o "$binary_path" ./cmd/axonhub; then
+    if ! CGO_ENABLED="${CGO_ENABLED:-0}" go build -o "$binary_path" ./cmd/axonhub; then
         print_error "Failed to build current branch binary" >&2
         exit 1
     fi

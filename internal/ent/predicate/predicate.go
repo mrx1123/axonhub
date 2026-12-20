@@ -30,6 +30,9 @@ type ChannelProbe func(*sql.Selector)
 // DataStorage is the predicate function for datastorage builders.
 type DataStorage func(*sql.Selector)
 
+// InstanceChannelProxy is the predicate function for instancechannelproxy builders.
+type InstanceChannelProxy func(*sql.Selector)
+
 // Invitation is the predicate function for invitation builders.
 type Invitation func(*sql.Selector)
 
@@ -83,6 +86,9 @@ type RequestExecution func(*sql.Selector)
 
 // Role is the predicate function for role builders.
 type Role func(*sql.Selector)
+
+// SchedulerLease is the predicate function for schedulerlease builders.
+type SchedulerLease func(*sql.Selector)
 
 // System is the predicate function for system builders.
 type System func(*sql.Selector)

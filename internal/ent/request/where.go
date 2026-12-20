@@ -120,6 +120,11 @@ func ExternalID(v string) predicate.Request {
 	return predicate.Request(sql.FieldEQ(FieldExternalID, v))
 }
 
+// WriteBehindKey applies equality check predicate on the "write_behind_key" field. It's identical to WriteBehindKeyEQ.
+func WriteBehindKey(v string) predicate.Request {
+	return predicate.Request(sql.FieldEQ(FieldWriteBehindKey, v))
+}
+
 // Stream applies equality check predicate on the "stream" field. It's identical to StreamEQ.
 func Stream(v bool) predicate.Request {
 	return predicate.Request(sql.FieldEQ(FieldStream, v))
@@ -788,6 +793,81 @@ func ExternalIDEqualFold(v string) predicate.Request {
 // ExternalIDContainsFold applies the ContainsFold predicate on the "external_id" field.
 func ExternalIDContainsFold(v string) predicate.Request {
 	return predicate.Request(sql.FieldContainsFold(FieldExternalID, v))
+}
+
+// WriteBehindKeyEQ applies the EQ predicate on the "write_behind_key" field.
+func WriteBehindKeyEQ(v string) predicate.Request {
+	return predicate.Request(sql.FieldEQ(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyNEQ applies the NEQ predicate on the "write_behind_key" field.
+func WriteBehindKeyNEQ(v string) predicate.Request {
+	return predicate.Request(sql.FieldNEQ(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyIn applies the In predicate on the "write_behind_key" field.
+func WriteBehindKeyIn(vs ...string) predicate.Request {
+	return predicate.Request(sql.FieldIn(FieldWriteBehindKey, vs...))
+}
+
+// WriteBehindKeyNotIn applies the NotIn predicate on the "write_behind_key" field.
+func WriteBehindKeyNotIn(vs ...string) predicate.Request {
+	return predicate.Request(sql.FieldNotIn(FieldWriteBehindKey, vs...))
+}
+
+// WriteBehindKeyGT applies the GT predicate on the "write_behind_key" field.
+func WriteBehindKeyGT(v string) predicate.Request {
+	return predicate.Request(sql.FieldGT(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyGTE applies the GTE predicate on the "write_behind_key" field.
+func WriteBehindKeyGTE(v string) predicate.Request {
+	return predicate.Request(sql.FieldGTE(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyLT applies the LT predicate on the "write_behind_key" field.
+func WriteBehindKeyLT(v string) predicate.Request {
+	return predicate.Request(sql.FieldLT(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyLTE applies the LTE predicate on the "write_behind_key" field.
+func WriteBehindKeyLTE(v string) predicate.Request {
+	return predicate.Request(sql.FieldLTE(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyContains applies the Contains predicate on the "write_behind_key" field.
+func WriteBehindKeyContains(v string) predicate.Request {
+	return predicate.Request(sql.FieldContains(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyHasPrefix applies the HasPrefix predicate on the "write_behind_key" field.
+func WriteBehindKeyHasPrefix(v string) predicate.Request {
+	return predicate.Request(sql.FieldHasPrefix(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyHasSuffix applies the HasSuffix predicate on the "write_behind_key" field.
+func WriteBehindKeyHasSuffix(v string) predicate.Request {
+	return predicate.Request(sql.FieldHasSuffix(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyIsNil applies the IsNil predicate on the "write_behind_key" field.
+func WriteBehindKeyIsNil() predicate.Request {
+	return predicate.Request(sql.FieldIsNull(FieldWriteBehindKey))
+}
+
+// WriteBehindKeyNotNil applies the NotNil predicate on the "write_behind_key" field.
+func WriteBehindKeyNotNil() predicate.Request {
+	return predicate.Request(sql.FieldNotNull(FieldWriteBehindKey))
+}
+
+// WriteBehindKeyEqualFold applies the EqualFold predicate on the "write_behind_key" field.
+func WriteBehindKeyEqualFold(v string) predicate.Request {
+	return predicate.Request(sql.FieldEqualFold(FieldWriteBehindKey, v))
+}
+
+// WriteBehindKeyContainsFold applies the ContainsFold predicate on the "write_behind_key" field.
+func WriteBehindKeyContainsFold(v string) predicate.Request {
+	return predicate.Request(sql.FieldContainsFold(FieldWriteBehindKey, v))
 }
 
 // StatusEQ applies the EQ predicate on the "status" field.

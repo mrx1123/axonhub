@@ -65,8 +65,8 @@ func (p *TestChannelOrchestrator) testRealtimeChannel(ctx context.Context, ch *b
 		if err != nil {
 			return fail()
 		}
-		if proxy == nil && ch.Settings != nil {
-			proxy = ch.Settings.Proxy
+		if proxy == nil {
+			proxy = p.channelService.ResolveChannelProxy(ch.Channel)
 		}
 		config := p.realtimeProbeConfig(ep)
 		dialCtx, cancel := context.WithTimeout(ctx, config.HandshakeTimeout)

@@ -14,11 +14,16 @@ import (
 )
 
 type XAISubscriptionQuotaChecker struct {
-	httpClient *httpclient.HttpClient
+	httpClient    *httpclient.HttpClient
+	proxyResolver ChannelProxyResolver
 }
 
 func NewXAISubscriptionQuotaChecker(httpClient *httpclient.HttpClient) *XAISubscriptionQuotaChecker {
 	return &XAISubscriptionQuotaChecker{httpClient: httpClient}
+}
+
+func (checker *XAISubscriptionQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	checker.proxyResolver = resolver
 }
 
 func (checker *XAISubscriptionQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
@@ -32,8 +37,8 @@ func (checker *XAISubscriptionQuotaChecker) CheckQuota(ctx context.Context, ch *
 	}
 
 	client := checker.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		client = checker.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, checker.proxyResolver); proxy != nil {
+		client = checker.httpClient.WithProxy(proxy)
 	}
 	weeklyBody, err := checker.fetchBilling(ctx, client, subscription.BillingWeeklyURL, accessToken)
 	if err != nil {

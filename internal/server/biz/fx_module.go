@@ -15,13 +15,30 @@ var Module = fx.Module("biz",
 	fx.Provide(NewWebhookNotifier),
 	fx.Provide(NewAuthService),
 	fx.Provide(NewChannelService),
-	fx.Provide(NewRequestService),
+	fx.Provide(NewRequestServiceWithWriteBehind),
+	fx.Invoke(func(lc fx.Lifecycle, svc *RequestService) {
+		lc.Append(fx.Hook{
+			OnStart: func(ctx context.Context) error {
+				return svc.StartWriteBehind(ctx)
+			},
+			OnStop: func(ctx context.Context) error {
+				svc.StopWriteBehind(ctx)
+				return nil
+			},
+		})
+	}),
 	fx.Provide(NewUsageLogService),
 	fx.Provide(NewVideoService),
 	fx.Provide(NewUserService),
 	fx.Provide(NewInvitationService),
 	fx.Provide(NewAPIKeyService),
 	fx.Provide(NewProjectService),
+	fx.Invoke(func(lc fx.Lifecycle, svc *ProjectService) {
+		lc.Append(fx.Hook{
+			OnStart: func(context.Context) error { svc.Start(); return nil },
+			OnStop:  func(context.Context) error { svc.Stop(); return nil },
+		})
+	}),
 	fx.Provide(NewRoleService),
 	fx.Provide(NewThreadService),
 	fx.Provide(NewTraceService),
@@ -35,6 +52,12 @@ var Module = fx.Module("biz",
 	fx.Invoke(func(lc fx.Lifecycle, svc *ModelCacheService) {
 		lc.Append(fx.Hook{OnStop: func(context.Context) error { svc.Stop(); return nil }})
 	}),
+	fx.Invoke(func(lc fx.Lifecycle, svc *SystemService) {
+		lc.Append(fx.Hook{
+			OnStart: func(context.Context) error { svc.Start(); return nil },
+			OnStop:  func(context.Context) error { svc.Stop(); return nil },
+		})
+	}),
 	fx.Provide(NewChannelProbeService),
 	fx.Provide(NewPromptService),
 	fx.Provide(NewPromptProtectionRuleService),
@@ -46,6 +69,7 @@ var Module = fx.Module("biz",
 	fx.Invoke(func(channelSvc *ChannelService, quotaSvc *ProviderQuotaService) {
 		channelSvc.SetChannelProviderQuotaInvalidator(quotaSvc)
 		quotaSvc.SetQuotaKeyReconciler(channelSvc)
+		quotaSvc.SetChannelProxyResolver(channelSvc.ResolveChannelProxy)
 	}),
 	fx.Invoke(func(lc fx.Lifecycle, svc *APIKeyService) {
 		lc.Append(fx.Hook{
@@ -117,6 +141,11 @@ var Module = fx.Module("biz",
 	fx.Invoke(func(lc fx.Lifecycle, svc *PromptService, s *scheduler.Scheduler) {
 		lc.Append(fx.Hook{
 			OnStart: func(ctx context.Context) error {
+				// Warm all project prompt caches before requests arrive so the
+				// request path never reads prompts from the database.
+				if err := svc.Initialize(ctx); err != nil {
+					log.Error(ctx, "initial prompt loading failed", log.Cause(err))
+				}
 				return svc.RegisterScheduledTasks(ctx, s)
 			},
 		})

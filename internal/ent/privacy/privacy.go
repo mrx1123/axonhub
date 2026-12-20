@@ -303,6 +303,30 @@ func (f DataStorageMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mut
 	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.DataStorageMutation", m)
 }
 
+// The InstanceChannelProxyQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type InstanceChannelProxyQueryRuleFunc func(context.Context, *ent.InstanceChannelProxyQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f InstanceChannelProxyQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.InstanceChannelProxyQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.InstanceChannelProxyQuery", q)
+}
+
+// The InstanceChannelProxyMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type InstanceChannelProxyMutationRuleFunc func(context.Context, *ent.InstanceChannelProxyMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f InstanceChannelProxyMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.InstanceChannelProxyMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.InstanceChannelProxyMutation", m)
+}
+
 // The InvitationQueryRuleFunc type is an adapter to allow the use of ordinary
 // functions as a query rule.
 type InvitationQueryRuleFunc func(context.Context, *ent.InvitationQuery) error
@@ -735,6 +759,30 @@ func (f RoleMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) 
 	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.RoleMutation", m)
 }
 
+// The SchedulerLeaseQueryRuleFunc type is an adapter to allow the use of ordinary
+// functions as a query rule.
+type SchedulerLeaseQueryRuleFunc func(context.Context, *ent.SchedulerLeaseQuery) error
+
+// EvalQuery return f(ctx, q).
+func (f SchedulerLeaseQueryRuleFunc) EvalQuery(ctx context.Context, q ent.Query) error {
+	if q, ok := q.(*ent.SchedulerLeaseQuery); ok {
+		return f(ctx, q)
+	}
+	return Denyf("ent/privacy: unexpected query type %T, expect *ent.SchedulerLeaseQuery", q)
+}
+
+// The SchedulerLeaseMutationRuleFunc type is an adapter to allow the use of ordinary
+// functions as a mutation rule.
+type SchedulerLeaseMutationRuleFunc func(context.Context, *ent.SchedulerLeaseMutation) error
+
+// EvalMutation calls f(ctx, m).
+func (f SchedulerLeaseMutationRuleFunc) EvalMutation(ctx context.Context, m ent.Mutation) error {
+	if m, ok := m.(*ent.SchedulerLeaseMutation); ok {
+		return f(ctx, m)
+	}
+	return Denyf("ent/privacy: unexpected mutation type %T, expect *ent.SchedulerLeaseMutation", m)
+}
+
 // The SystemQueryRuleFunc type is an adapter to allow the use of ordinary
 // functions as a query rule.
 type SystemQueryRuleFunc func(context.Context, *ent.SystemQuery) error
@@ -954,6 +1002,8 @@ func queryFilter(q ent.Query) (Filter, error) {
 		return q.Filter(), nil
 	case *ent.DataStorageQuery:
 		return q.Filter(), nil
+	case *ent.InstanceChannelProxyQuery:
+		return q.Filter(), nil
 	case *ent.InvitationQuery:
 		return q.Filter(), nil
 	case *ent.ModelQuery:
@@ -989,6 +1039,8 @@ func queryFilter(q ent.Query) (Filter, error) {
 	case *ent.RequestExecutionQuery:
 		return q.Filter(), nil
 	case *ent.RoleQuery:
+		return q.Filter(), nil
+	case *ent.SchedulerLeaseQuery:
 		return q.Filter(), nil
 	case *ent.SystemQuery:
 		return q.Filter(), nil
@@ -1027,6 +1079,8 @@ func mutationFilter(m ent.Mutation) (Filter, error) {
 		return m.Filter(), nil
 	case *ent.DataStorageMutation:
 		return m.Filter(), nil
+	case *ent.InstanceChannelProxyMutation:
+		return m.Filter(), nil
 	case *ent.InvitationMutation:
 		return m.Filter(), nil
 	case *ent.ModelMutation:
@@ -1062,6 +1116,8 @@ func mutationFilter(m ent.Mutation) (Filter, error) {
 	case *ent.RequestExecutionMutation:
 		return m.Filter(), nil
 	case *ent.RoleMutation:
+		return m.Filter(), nil
+	case *ent.SchedulerLeaseMutation:
 		return m.Filter(), nil
 	case *ent.SystemMutation:
 		return m.Filter(), nil

@@ -384,12 +384,40 @@ func TestRealtimeHTTPFailedRequestWithConfirmedUsageStillEnforcesQuota(t *testin
 	model := db.Channel.Query().OnlyX(seed).SupportedModels[0]
 	r := db.Request.Create().SetAPIKeyID(key.ID).SetProjectID(key.ProjectID).SetChannelID(1).SetModelID(model).SetFormat("openai/realtime").SetStatus("failed").SetRequestBody(objects.JSONRawMessage(`{}`)).SaveX(seed)
 	db.UsageLog.Create().SetRequestID(r.ID).SetAPIKeyID(key.ID).SetProjectID(key.ProjectID).SetChannelID(1).SetModelID(r.ModelID).SetFormat("openai/realtime").SetSource("api").SetPromptTokens(1).SetCompletionTokens(1).SetTotalTokens(2).SaveX(seed)
-	c, response, err := dial()
-	if c != nil {
-		defer func() { _ = c.CloseNow() }()
+	// The very first cold quota check fails open while warming the cache. The
+	// warmed check must still reject the over-quota failed request before dialing.
+	first, firstResponse, firstErr := dial()
+	if first != nil {
+		_ = first.CloseNow()
 	}
+	if firstResponse != nil && firstResponse.Body != nil {
+		_ = firstResponse.Body.Close()
+	}
+	require.NoError(t, firstErr, "cold quota miss fails open once")
+	peak.Store(0)
+
+	var response *http.Response
+	var err error
+	require.Eventually(t, func() bool {
+		c, resp, dialErr := dial()
+		if c != nil {
+			_ = c.CloseNow()
+			peak.Store(0)
+			return false
+		}
+		if resp != nil && resp.StatusCode == http.StatusForbidden {
+			response = resp
+			err = dialErr
+			return true
+		}
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return false
+	}, 3*time.Second, 20*time.Millisecond)
 	require.Error(t, err)
 	require.NotNil(t, response)
+	defer response.Body.Close()
 	require.Equal(t, http.StatusForbidden, response.StatusCode, "confirmed request quota still applies to failed requests")
 	require.Zero(t, peak.Load(), "quota rejection precedes upstream dialing")
 }

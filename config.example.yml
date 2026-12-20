@@ -99,6 +99,11 @@ server:
       - "10.0.0.1"
     redirect_url: "https://example.com/unauthorized"  # Redirect target for non-allowed IPs (env: AXONHUB_SERVER_IP_ACCESS_CONTROL_REDIRECT_URL)
 
+# Instance identity (optional). Set once per deployment; changing it switches identity
+# and does not migrate existing per-instance channel proxy overrides. Empty disables them.
+instance:
+  id: ""                        # Immutable instance id (env: AXONHUB_INSTANCE_ID)
+
 # Database configuration
 db:
   dialect: "sqlite3"            # Database dialect: sqlite3, postgres, mysql (env: AXONHUB_DB_DIALECT)
@@ -119,7 +124,16 @@ db:
 cache:
   # One of: memory, redis, two-level (memory + redis)
   mode: "memory"                # (env: AXONHUB_CACHE_MODE)
-  
+
+  # Cross-instance cache invalidation transport. Leave mode empty to follow
+  # cache.mode (memory wrapper for memory, redis for redis/two-level). Set
+  # mode to postgres to use PostgreSQL LISTEN/NOTIFY with node-local memory
+  # caches; postgres.dsn defaults to db.dsn when db.dialect is postgres.
+  watcher:
+    mode: ""                    # One of: "", memory, redis, postgres (env: AXONHUB_CACHE_WATCHER_MODE)
+    postgres:
+      dsn: ""                   # PostgreSQL DSN; defaults to db.dsn (env: AXONHUB_CACHE_WATCHER_POSTGRES_DSN)
+
   # Memory cache configuration
   memory:
     expiration: "5s"            # Memory cache TTL (env: AXONHUB_CACHE_MEMORY_EXPIRATION)
@@ -152,6 +166,19 @@ cache:
     tls: false                  # Enable TLS for addr mode (env: AXONHUB_CACHE_REDIS_TLS)
     tls_insecure_skip_verify: false # Skip TLS cert verification (env: AXONHUB_CACHE_REDIS_TLS_INSECURE_SKIP_VERIFY)
     expiration: "30m"           # Redis cache TTL (env: AXONHUB_CACHE_REDIS_EXPIRATION)
+
+# Request persistence write-behind
+# Request/execution start rows, terminal updates and usage logs are queued to a
+# durable local spool and persisted with retries, keeping the request path free
+# of synchronous database writes. Trace/thread identity resolution and channel
+# affinity also stay node-local in this mode. Use one spool directory per node.
+write_behind:
+  enabled: false                  # (env: AXONHUB_WRITE_BEHIND_ENABLED)
+  dir: "write-behind"             # Local durable spool directory, unique per instance (env: AXONHUB_WRITE_BEHIND_DIR)
+  workers: 4                      # Concurrent persistence workers (env: AXONHUB_WRITE_BEHIND_WORKERS)
+  retry_initial: "1s"             # First retry delay (env: AXONHUB_WRITE_BEHIND_RETRY_INITIAL)
+  retry_max: "1m"                 # Maximum retry delay (env: AXONHUB_WRITE_BEHIND_RETRY_MAX)
+  scan_interval: "1s"             # Spool scan interval (env: AXONHUB_WRITE_BEHIND_SCAN_INTERVAL)
 
 # Logging configuration
 log:

@@ -59,6 +59,7 @@ type APIKeyService struct {
 	APIKeyCache    *live.IndexedCache[string, *ent.APIKey]
 	apiKeyNotifier watcher.Notifier[live.CacheEvent[string]]
 	keyPrefix      string
+	instanceID     string
 }
 
 func NewAPIKeyService(params APIKeyServiceParams) *APIKeyService {
@@ -68,24 +69,12 @@ func NewAPIKeyService(params APIKeyServiceParams) *APIKeyService {
 		},
 		ProjectService: params.ProjectService,
 		keyPrefix:      params.KeyPrefix,
+		instanceID:     newCacheInstanceID(),
 	}
 
-	cacheMode := params.CacheConfig.Mode
-	if cacheMode == "" {
-		cacheMode = xcache.ModeMemory
-	}
-
-	watcherMode := cacheMode
-	if watcherMode == xcache.ModeTwoLevel {
-		watcherMode = watcher.ModeRedis
-	}
-
-	notifier, err := watcher.NewWatcherFromConfig[live.CacheEvent[string]](watcher.Config{
-		Mode:  watcherMode,
-		Redis: params.CacheConfig.Redis,
-	}, watcher.WatcherFromConfigOptions{
-		RedisChannel: "axonhub:cache:api_keys",
-		Buffer:       32,
+	notifier, err := watcher.NewWatcherFromConfig[live.CacheEvent[string]](params.CacheConfig.WatcherConfig(), watcher.WatcherFromConfigOptions{
+		Channel: "axonhub:cache:api_keys",
+		Buffer:  32,
 	})
 	if err != nil {
 		panic(fmt.Errorf("api key watcher init failed: %w", err))
@@ -105,6 +94,7 @@ func NewAPIKeyService(params APIKeyServiceParams) *APIKeyService {
 		KeyFunc:         func(v *ent.APIKey) string { return buildAPIKeyCacheKey(v.Key) },
 		DeletedFunc:     func(v *ent.APIKey) bool { return v.DeletedAt != 0 },
 		Watcher:         notifier,
+		InstanceID:      svc.instanceID,
 		LoadOneFunc:     svc.onLoadOneKey,
 		LoadSinceFunc:   svc.onLoadAPIKeysSince,
 	})
@@ -392,6 +382,12 @@ func (s *APIKeyService) CreateAPIKey(ctx context.Context, input ent.CreateAPIKey
 		return nil, err
 	}
 
+	// The new key is already in hand; publish it to the local cache and ask
+	// watcher peers to incrementally reload so the first request does not need
+	// a synchronous cold read from the database.
+	s.cacheAPIKey(apiKey)
+	s.notifyAPIKeyCacheRefresh(ctx)
+
 	return apiKey, nil
 }
 
@@ -597,6 +593,7 @@ func (s *APIKeyService) UpdateAPIKey(ctx context.Context, id int, input ent.Upda
 	}
 
 	s.invalidateAPIKeyCaches(ctx, result.Key)
+	s.cacheAPIKey(result)
 
 	return result, nil
 }
@@ -631,8 +628,9 @@ func (s *APIKeyService) UpdateAPIKeyStatus(ctx context.Context, id int, status a
 		return nil, fmt.Errorf("failed to update API key status: %w", err)
 	}
 
-	// Invalidate cache
+	// Invalidate peers; keep the local cache updated from the mutated row.
 	s.invalidateAPIKeyCaches(ctx, apiKey.Key)
+	s.cacheAPIKey(apiKey)
 
 	return apiKey, nil
 }
@@ -647,7 +645,7 @@ func (s *APIKeyService) updatePersonalAPIKeyStatusByUser(
 	client := s.entFromContext(ctx)
 	// The user mutation was authorized by its own policy. Maintain only that
 	// user's personal keys using the same transaction client.
-	keys, err := authz.RunAsHost(ctx, client, "update-user-personal-api-key-status", func(hostCtx context.Context) ([]string, error) {
+	apiKeys, err := authz.RunAsHost(ctx, client, "update-user-personal-api-key-status", func(hostCtx context.Context) ([]*ent.APIKey, error) {
 		predicate := apikey.And(
 			apikey.UserIDEQ(userID),
 			apikey.TypeEQ(apikey.TypePersonal),
@@ -663,20 +661,24 @@ func (s *APIKeyService) updatePersonalAPIKeyStatusByUser(
 		if _, err := client.APIKey.Update().Where(predicate).SetStatus(toStatus).Save(hostCtx); err != nil {
 			return nil, fmt.Errorf("failed to %s user personal API keys: %w", action, err)
 		}
-		return lo.Map(apiKeys, func(apiKey *ent.APIKey, _ int) string { return apiKey.Key }), nil
+		for _, apiKey := range apiKeys {
+			apiKey.Status = toStatus
+		}
+		return apiKeys, nil
 	})
 	if err != nil {
 		return err
 	}
-	if len(keys) == 0 {
+	if len(apiKeys) == 0 {
 		return nil
 	}
+	keys := lo.Map(apiKeys, func(apiKey *ent.APIKey, _ int) string { return apiKey.Key })
 	// Keep transaction hooks on the original context; RunAsHost does not carry them.
 	runAfterCommit(ctx, func(ctx context.Context) {
-		for _, key := range keys {
-			s.APIKeyCache.Invalidate(buildAPIKeyCacheKey(key))
-		}
 		s.invalidateAPIKeyCaches(ctx, keys...)
+		for _, apiKey := range apiKeys {
+			s.cacheAPIKey(apiKey)
+		}
 	})
 
 	return nil
@@ -764,8 +766,9 @@ func (s *APIKeyService) UpdateAPIKeyProfiles(ctx context.Context, id int, profil
 		return nil, fmt.Errorf("failed to update API key profiles: %w", err)
 	}
 
-	// Invalidate cache
+	// Invalidate peers; keep the local cache updated from the mutated row.
 	s.invalidateAPIKeyCaches(ctx, apiKey.Key)
+	s.cacheAPIKey(apiKey)
 
 	return apiKey, nil
 }
@@ -1095,13 +1098,51 @@ func (s *APIKeyService) GetForRead(ctx context.Context, id *int, key *string, na
 	return apiKey, nil
 }
 
+func newCacheInstanceID() string {
+	bytes := make([]byte, 8)
+	if _, err := rand.Read(bytes); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+
+	return hex.EncodeToString(bytes)
+}
+
+func (s *APIKeyService) cacheAPIKey(apiKey *ent.APIKey) {
+	if apiKey == nil {
+		return
+	}
+
+	s.APIKeyCache.Set(buildAPIKeyCacheKey(apiKey.Key), apiKey)
+}
+
+// CacheAPIKey writes apiKey to the local cache immediately. Callers that seed
+// or restore keys outside the service use it to keep lookups warm.
+func (s *APIKeyService) CacheAPIKey(apiKey *ent.APIKey) {
+	s.cacheAPIKey(apiKey)
+}
+
+func (s *APIKeyService) notifyAPIKeyCacheRefresh(ctx context.Context) {
+	if err := s.apiKeyNotifier.Notify(ctx, live.NewRefreshEvent[string](time.Now())); err != nil {
+		log.Warn(ctx, "api key cache watcher refresh notify failed", log.Cause(err))
+	}
+}
+
 func (s *APIKeyService) invalidateAPIKeyCaches(ctx context.Context, keys ...string) {
 	if len(keys) == 0 {
 		return
 	}
 
 	cacheKeys := buildAPIKeyCacheKeys(keys)
-	if err := s.apiKeyNotifier.Notify(ctx, live.NewInvalidateKeysEvent(cacheKeys...)); err != nil {
+	// Remove local entries synchronously so a disable/rotate/delete takes
+	// effect on this node immediately. The event carries this instance's ID so
+	// the local watcher ignores the echo; peers invalidate and reload
+	// incrementally in the background.
+	for _, cacheKey := range cacheKeys {
+		s.APIKeyCache.Invalidate(cacheKey)
+	}
+	event := live.NewInvalidateKeysEvent(cacheKeys...)
+	event.Origin = s.instanceID
+	if err := s.apiKeyNotifier.Notify(ctx, event); err != nil {
 		log.Warn(ctx, "api key cache watcher notify failed", log.Cause(err))
 	}
 }
@@ -1173,6 +1214,10 @@ func (s *APIKeyService) bulkUpdateAPIKeyStatus(ctx context.Context, ids []int, s
 	}
 
 	s.invalidateAPIKeyCaches(ctx, lo.Map(apiKeys, func(apiKey *ent.APIKey, _ int) string { return apiKey.Key })...)
+	for _, apiKey := range apiKeys {
+		apiKey.Status = status
+		s.cacheAPIKey(apiKey)
+	}
 	return nil
 }
 
@@ -1281,6 +1326,7 @@ func (s *APIKeyService) RotateAPIKey(ctx context.Context, id int) (*ent.APIKey, 
 
 	runAfterCommit(ctx, func(ctx context.Context) {
 		s.invalidateAPIKeyCaches(ctx, oldKey, newKey)
+		s.cacheAPIKey(rotated)
 	})
 
 	return rotated, nil
@@ -1336,7 +1382,8 @@ func (s *APIKeyService) EnsureNoAuthAPIKey(ctx context.Context) (*ent.APIKey, er
 
 	apiKey.Edges.Project = project
 
-	s.invalidateAPIKeyCaches(ctx, apiKey.Key)
+	s.cacheAPIKey(apiKey)
+	s.notifyAPIKeyCacheRefresh(ctx)
 
 	return apiKey, nil
 }

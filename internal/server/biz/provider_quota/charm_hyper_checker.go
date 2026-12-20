@@ -26,7 +26,8 @@ type CharmHyperCreditsResponse struct {
 
 // CharmHyperQuotaChecker checks quota for Charm Hyper channels.
 type CharmHyperQuotaChecker struct {
-	httpClient *httpclient.HttpClient
+	httpClient    *httpclient.HttpClient
+	proxyResolver ChannelProxyResolver
 }
 
 func NewCharmHyperQuotaChecker(httpClient *httpclient.HttpClient) *CharmHyperQuotaChecker {
@@ -34,6 +35,10 @@ func NewCharmHyperQuotaChecker(httpClient *httpclient.HttpClient) *CharmHyperQuo
 }
 
 // CheckQuota checks the Charm Hyper credit balance for the given channel.
+func (c *CharmHyperQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
+}
+
 func (c *CharmHyperQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
 	apiKey := c.extractAPIKey(ch)
 	if apiKey == "" {
@@ -54,8 +59,8 @@ func (c *CharmHyperQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel
 		Build()
 
 	hc := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = c.httpClient.WithProxy(proxy)
 	}
 
 	resp, err := hc.Do(ctx, httpRequest)

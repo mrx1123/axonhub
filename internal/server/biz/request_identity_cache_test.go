@@ -9,6 +9,8 @@ package biz
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,7 +87,7 @@ func TestRequestIdentityCache(t *testing.T) {
 	recreatedThread, err := threads.ResolveThreadForRequest(ctx, 1, "thread")
 	require.NoError(t, err)
 	require.NotEqual(t, th.ID, recreatedThread.ID)
-	// Expired entries must query again, even if the entry remains in the LRU.
+	// Expired entries serve the stale identity and refresh in the background.
 	key := requestIdentityKey{"trace", 1, "renamed"}
 	cached, _ := traces.identities.entries.Get(key)
 	cached.expires = time.Now().Add(-time.Second)
@@ -93,7 +95,7 @@ func TestRequestIdentityCache(t *testing.T) {
 	driver.queries = 0
 	_, err = traces.ResolveTraceForRequest(ctx, 1, "renamed", nil)
 	require.NoError(t, err)
-	require.Equal(t, 1, driver.queries)
+	require.Eventually(t, func() bool { return driver.queries == 1 }, time.Second, 10*time.Millisecond)
 }
 
 func TestRequestIdentityCacheTransactions(t *testing.T) {
@@ -128,13 +130,63 @@ func TestRequestIdentityCacheDoesNotReinsertInvalidatedLoad(t *testing.T) {
 	client, _ := newRequestIOClient(t)
 	cache := newRequestIdentityCache(client, xcache.Config{})
 	key := requestIdentityKey{"trace", 1, "trace"}
-	_, err := cache.resolve(context.Background(), client, key, func() (requestIdentity, error) {
+	_, err := cache.resolve(context.Background(), client, key, func(context.Context) (requestIdentity, error) {
 		cache.clear()
 		return requestIdentity{id: 1}, nil
 	})
 	require.NoError(t, err)
 	_, ok := cache.entries.Get(key)
 	require.False(t, ok)
+}
+
+func TestRequestIdentityCacheColdMissSingleFlight(t *testing.T) {
+	client, _ := newRequestIOClient(t)
+	cache := newRequestIdentityCache(client, xcache.Config{})
+	key := requestIdentityKey{"trace", 1, "trace"}
+
+	loading := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce sync.Once
+	var loads atomic.Int32
+	load := func(context.Context) (requestIdentity, error) {
+		loads.Add(1)
+		startOnce.Do(func() { close(loading) })
+		<-release
+		return requestIdentity{id: 42}, nil
+	}
+
+	const callers = 8
+	results := make([]requestIdentity, callers)
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i], errs[i] = cache.resolve(context.Background(), client, key, load)
+		}(i)
+	}
+
+	<-loading
+	// Let the remaining callers join the in-flight resolve before releasing it.
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	require.Equal(t, int32(1), loads.Load(), "concurrent cold misses must share one load")
+	for i := range results {
+		require.NoError(t, errs[i])
+		require.Equal(t, 42, results[i].id)
+	}
+	cached, ok := cache.entries.Get(key)
+	require.True(t, ok)
+	require.Equal(t, 42, cached.id)
+
+	// A subsequent call hits the cached entry without another load.
+	again, err := cache.resolve(context.Background(), client, key, load)
+	require.NoError(t, err)
+	require.Equal(t, 42, again.id)
+	require.Equal(t, int32(1), loads.Load())
 }
 
 func TestRequestIdentityCacheCrossInstanceInvalidation(t *testing.T) {

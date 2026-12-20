@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/samber/lo"
 	"github.com/shopspring/decimal"
@@ -1129,10 +1130,15 @@ func TestModelLibraryPriceMemo_ReusesLookupWithinRequest(t *testing.T) {
 	_, stillMissing := channelService.resolveModelLibraryPrice(memoCtx, "m-absent")
 	require.False(t, stillMissing, "memoized miss must be reused within the request")
 
-	// The mutation hook invalidated the shared key; a fresh request loads it.
-	freshCtx := WithModelLibraryPriceMemo(ctx)
-	added, addedOK := channelService.resolveModelLibraryPrice(freshCtx, "m-absent")
-	require.True(t, addedOK)
+	// The mutation hook invalidated the shared key; a fresh request warms it
+	// asynchronously and eventually observes the added model.
+	var added *objects.ModelPrice
+	var addedOK bool
+	require.Eventually(t, func() bool {
+		freshCtx := WithModelLibraryPriceMemo(ctx)
+		added, addedOK = channelService.resolveModelLibraryPrice(freshCtx, "m-absent")
+		return addedOK
+	}, time.Second, 10*time.Millisecond)
 	require.Equal(t, "9", added.Items[0].Pricing.UsagePerUnit.String())
 }
 

@@ -31,8 +31,8 @@ func (f *ModelFetcher) fetchAntigravityModels(ctx context.Context, input FetchMo
 		if err != nil {
 			return nil, fmt.Errorf("failed to get Antigravity channel: %w", err)
 		}
-		if ch.Settings != nil && ch.Settings.Proxy != nil {
-			httpClient = httpClient.WithProxy(ch.Settings.Proxy)
+		if proxy := f.channelService.ResolveChannelProxy(ch); proxy != nil {
+			httpClient = httpClient.WithProxy(proxy)
 		}
 		if raw == "" {
 			if !fetchModelsInputMatchesChannel(input, ch) {

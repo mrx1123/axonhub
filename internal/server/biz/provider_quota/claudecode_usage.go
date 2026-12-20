@@ -141,8 +141,8 @@ func (c *ClaudeCodeQuotaChecker) oauthRequest(ctx context.Context, ch *ent.Chann
 		req = req.WithBody(body)
 	}
 	hc := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = hc.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = hc.WithProxy(proxy)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()

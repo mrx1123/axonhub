@@ -60,6 +60,20 @@ func (_c *UsageLogCreate) SetRequestID(v int) *UsageLogCreate {
 	return _c
 }
 
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (_c *UsageLogCreate) SetWriteBehindKey(v string) *UsageLogCreate {
+	_c.mutation.SetWriteBehindKey(v)
+	return _c
+}
+
+// SetNillableWriteBehindKey sets the "write_behind_key" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableWriteBehindKey(v *string) *UsageLogCreate {
+	if v != nil {
+		_c.SetWriteBehindKey(*v)
+	}
+	return _c
+}
+
 // SetAPIKeyID sets the "api_key_id" field.
 func (_c *UsageLogCreate) SetAPIKeyID(v int) *UsageLogCreate {
 	_c.mutation.SetAPIKeyID(v)
@@ -476,6 +490,11 @@ func (_c *UsageLogCreate) check() error {
 	if _, ok := _c.mutation.RequestID(); !ok {
 		return &ValidationError{Name: "request_id", err: errors.New(`ent: missing required field "UsageLog.request_id"`)}
 	}
+	if v, ok := _c.mutation.WriteBehindKey(); ok {
+		if err := usagelog.WriteBehindKeyValidator(v); err != nil {
+			return &ValidationError{Name: "write_behind_key", err: fmt.Errorf(`ent: validator failed for field "UsageLog.write_behind_key": %w`, err)}
+		}
+	}
 	if _, ok := _c.mutation.ProjectID(); !ok {
 		return &ValidationError{Name: "project_id", err: errors.New(`ent: missing required field "UsageLog.project_id"`)}
 	}
@@ -542,6 +561,10 @@ func (_c *UsageLogCreate) createSpec() (*UsageLog, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.UpdatedAt(); ok {
 		_spec.SetField(usagelog.FieldUpdatedAt, field.TypeTime, value)
 		_node.UpdatedAt = value
+	}
+	if value, ok := _c.mutation.WriteBehindKey(); ok {
+		_spec.SetField(usagelog.FieldWriteBehindKey, field.TypeString, value)
+		_node.WriteBehindKey = &value
 	}
 	if value, ok := _c.mutation.APIKeyID(); ok {
 		_spec.SetField(usagelog.FieldAPIKeyID, field.TypeInt, value)
@@ -731,6 +754,24 @@ func (u *UsageLogUpsert) SetUpdatedAt(v time.Time) *UsageLogUpsert {
 // UpdateUpdatedAt sets the "updated_at" field to the value that was provided on create.
 func (u *UsageLogUpsert) UpdateUpdatedAt() *UsageLogUpsert {
 	u.SetExcluded(usagelog.FieldUpdatedAt)
+	return u
+}
+
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (u *UsageLogUpsert) SetWriteBehindKey(v string) *UsageLogUpsert {
+	u.Set(usagelog.FieldWriteBehindKey, v)
+	return u
+}
+
+// UpdateWriteBehindKey sets the "write_behind_key" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateWriteBehindKey() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldWriteBehindKey)
+	return u
+}
+
+// ClearWriteBehindKey clears the value of the "write_behind_key" field.
+func (u *UsageLogUpsert) ClearWriteBehindKey() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldWriteBehindKey)
 	return u
 }
 
@@ -1141,6 +1182,27 @@ func (u *UsageLogUpsertOne) SetUpdatedAt(v time.Time) *UsageLogUpsertOne {
 func (u *UsageLogUpsertOne) UpdateUpdatedAt() *UsageLogUpsertOne {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.UpdateUpdatedAt()
+	})
+}
+
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (u *UsageLogUpsertOne) SetWriteBehindKey(v string) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetWriteBehindKey(v)
+	})
+}
+
+// UpdateWriteBehindKey sets the "write_behind_key" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateWriteBehindKey() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateWriteBehindKey()
+	})
+}
+
+// ClearWriteBehindKey clears the value of the "write_behind_key" field.
+func (u *UsageLogUpsertOne) ClearWriteBehindKey() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearWriteBehindKey()
 	})
 }
 
@@ -1772,6 +1834,27 @@ func (u *UsageLogUpsertBulk) SetUpdatedAt(v time.Time) *UsageLogUpsertBulk {
 func (u *UsageLogUpsertBulk) UpdateUpdatedAt() *UsageLogUpsertBulk {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.UpdateUpdatedAt()
+	})
+}
+
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (u *UsageLogUpsertBulk) SetWriteBehindKey(v string) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetWriteBehindKey(v)
+	})
+}
+
+// UpdateWriteBehindKey sets the "write_behind_key" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateWriteBehindKey() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateWriteBehindKey()
+	})
+}
+
+// ClearWriteBehindKey clears the value of the "write_behind_key" field.
+func (u *UsageLogUpsertBulk) ClearWriteBehindKey() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearWriteBehindKey()
 	})
 }
 

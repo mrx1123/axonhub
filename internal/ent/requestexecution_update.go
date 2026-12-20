@@ -58,6 +58,26 @@ func (_u *RequestExecutionUpdate) ClearExternalID() *RequestExecutionUpdate {
 	return _u
 }
 
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (_u *RequestExecutionUpdate) SetWriteBehindKey(v string) *RequestExecutionUpdate {
+	_u.mutation.SetWriteBehindKey(v)
+	return _u
+}
+
+// SetNillableWriteBehindKey sets the "write_behind_key" field if the given value is not nil.
+func (_u *RequestExecutionUpdate) SetNillableWriteBehindKey(v *string) *RequestExecutionUpdate {
+	if v != nil {
+		_u.SetWriteBehindKey(*v)
+	}
+	return _u
+}
+
+// ClearWriteBehindKey clears the value of the "write_behind_key" field.
+func (_u *RequestExecutionUpdate) ClearWriteBehindKey() *RequestExecutionUpdate {
+	_u.mutation.ClearWriteBehindKey()
+	return _u
+}
+
 // SetUpstreamModelID sets the "upstream_model_id" field.
 func (_u *RequestExecutionUpdate) SetUpstreamModelID(v string) *RequestExecutionUpdate {
 	_u.mutation.SetUpstreamModelID(v)
@@ -430,6 +450,11 @@ func (_u *RequestExecutionUpdate) check() error {
 			return &ValidationError{Name: "external_id", err: fmt.Errorf(`ent: validator failed for field "RequestExecution.external_id": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.WriteBehindKey(); ok {
+		if err := requestexecution.WriteBehindKeyValidator(v); err != nil {
+			return &ValidationError{Name: "write_behind_key", err: fmt.Errorf(`ent: validator failed for field "RequestExecution.write_behind_key": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.Status(); ok {
 		if err := requestexecution.StatusValidator(v); err != nil {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "RequestExecution.status": %w`, err)}
@@ -470,6 +495,12 @@ func (_u *RequestExecutionUpdate) sqlSave(ctx context.Context) (_node int, err e
 	}
 	if _u.mutation.ExternalIDCleared() {
 		_spec.ClearField(requestexecution.FieldExternalID, field.TypeString)
+	}
+	if value, ok := _u.mutation.WriteBehindKey(); ok {
+		_spec.SetField(requestexecution.FieldWriteBehindKey, field.TypeString, value)
+	}
+	if _u.mutation.WriteBehindKeyCleared() {
+		_spec.ClearField(requestexecution.FieldWriteBehindKey, field.TypeString)
 	}
 	if value, ok := _u.mutation.UpstreamModelID(); ok {
 		_spec.SetField(requestexecution.FieldUpstreamModelID, field.TypeString, value)
@@ -674,6 +705,26 @@ func (_u *RequestExecutionUpdateOne) SetNillableExternalID(v *string) *RequestEx
 // ClearExternalID clears the value of the "external_id" field.
 func (_u *RequestExecutionUpdateOne) ClearExternalID() *RequestExecutionUpdateOne {
 	_u.mutation.ClearExternalID()
+	return _u
+}
+
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (_u *RequestExecutionUpdateOne) SetWriteBehindKey(v string) *RequestExecutionUpdateOne {
+	_u.mutation.SetWriteBehindKey(v)
+	return _u
+}
+
+// SetNillableWriteBehindKey sets the "write_behind_key" field if the given value is not nil.
+func (_u *RequestExecutionUpdateOne) SetNillableWriteBehindKey(v *string) *RequestExecutionUpdateOne {
+	if v != nil {
+		_u.SetWriteBehindKey(*v)
+	}
+	return _u
+}
+
+// ClearWriteBehindKey clears the value of the "write_behind_key" field.
+func (_u *RequestExecutionUpdateOne) ClearWriteBehindKey() *RequestExecutionUpdateOne {
+	_u.mutation.ClearWriteBehindKey()
 	return _u
 }
 
@@ -1062,6 +1113,11 @@ func (_u *RequestExecutionUpdateOne) check() error {
 			return &ValidationError{Name: "external_id", err: fmt.Errorf(`ent: validator failed for field "RequestExecution.external_id": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.WriteBehindKey(); ok {
+		if err := requestexecution.WriteBehindKeyValidator(v); err != nil {
+			return &ValidationError{Name: "write_behind_key", err: fmt.Errorf(`ent: validator failed for field "RequestExecution.write_behind_key": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.Status(); ok {
 		if err := requestexecution.StatusValidator(v); err != nil {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "RequestExecution.status": %w`, err)}
@@ -1119,6 +1175,12 @@ func (_u *RequestExecutionUpdateOne) sqlSave(ctx context.Context) (_node *Reques
 	}
 	if _u.mutation.ExternalIDCleared() {
 		_spec.ClearField(requestexecution.FieldExternalID, field.TypeString)
+	}
+	if value, ok := _u.mutation.WriteBehindKey(); ok {
+		_spec.SetField(requestexecution.FieldWriteBehindKey, field.TypeString, value)
+	}
+	if _u.mutation.WriteBehindKeyCleared() {
+		_spec.ClearField(requestexecution.FieldWriteBehindKey, field.TypeString)
 	}
 	if value, ok := _u.mutation.UpstreamModelID(); ok {
 		_spec.SetField(requestexecution.FieldUpstreamModelID, field.TypeString, value)

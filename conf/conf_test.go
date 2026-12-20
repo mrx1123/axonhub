@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.uber.org/zap/zapcore"
+	"gopkg.in/yaml.v3"
 )
 
 func TestExplicitConfigFileSkipsSearchPaths(t *testing.T) {
@@ -406,5 +407,177 @@ func TestServerBasePathConfig(t *testing.T) {
 	t.Setenv("AXONHUB_SERVER_BASE_PATH", "https://example.com")
 	if _, _, err = loadConfig(configFile); err == nil {
 		t.Fatal("invalid base_path was accepted")
+	}
+}
+
+func TestInstanceConfigLoads(t *testing.T) {
+	configFile := writeTestConfig(t, `
+instance:
+  id: "  amd-prod-01  "
+server:
+  name: "AMD Prod"
+`)
+	cfg, _, err := loadConfig(configFile)
+	if err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
+	}
+	if cfg.Instance.ID != "amd-prod-01" {
+		t.Fatalf("instance.id = %q, want trimmed amd-prod-01", cfg.Instance.ID)
+	}
+	if cfg.Instance.ServerName != "AMD Prod" {
+		t.Fatalf("instance server name = %q, want server.name", cfg.Instance.ServerName)
+	}
+
+	// server.name changes never alter the instance identity.
+	changed := writeTestConfig(t, `
+instance:
+  id: amd-prod-01
+server:
+  name: "AMD Prod Renamed"
+`)
+	cfg, _, err = loadConfig(changed)
+	if err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
+	}
+	if cfg.Instance.ID != "amd-prod-01" || cfg.Instance.ServerName != "AMD Prod Renamed" {
+		t.Fatalf("instance = %+v, want id preserved and new server name", cfg.Instance)
+	}
+
+	// Environment variable overrides YAML and is trimmed.
+	t.Setenv("AXONHUB_INSTANCE_ID", "  env-instance-02  ")
+	cfg, _, err = loadConfig(changed)
+	if err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
+	}
+	if cfg.Instance.ID != "env-instance-02" {
+		t.Fatalf("instance.id from env = %q, want env-instance-02", cfg.Instance.ID)
+	}
+
+	// Empty disables overrides; keep the default.
+	t.Setenv("AXONHUB_INSTANCE_ID", "")
+	empty := writeTestConfig(t, "")
+	cfg, _, err = loadConfig(empty)
+	if err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
+	}
+	if cfg.Instance.ID != "" {
+		t.Fatalf("default instance.id = %q, want empty", cfg.Instance.ID)
+	}
+
+	// Invalid length is rejected.
+	longID := make([]byte, maxInstanceIDLength+1)
+	for i := range longID {
+		longID[i] = 'a'
+	}
+	invalid := writeTestConfig(t, "instance:\n  id: "+string(longID)+"\n")
+	if _, _, err = loadConfig(invalid); err == nil {
+		t.Fatal("instance.id longer than the limit was accepted")
+	}
+}
+
+func TestLegacyProxyConfigBlockIsIgnored(t *testing.T) {
+	t.Cleanup(func() { SetConfigFile("") })
+
+	explicit := writeTestConfig(t, `
+proxy:
+  default:
+    type: disabled
+  channels:
+    "20":
+      type: url
+      url: socks5://127.0.0.1:40000
+`)
+	SetConfigFile(explicit)
+
+	cfg, _, err := NewLoader()
+	if err != nil {
+		t.Fatalf("legacy proxy block must not break startup: %v", err)
+	}
+	if cfg.Instance.ID != "" {
+		t.Fatalf("instance.id = %q, want empty", cfg.Instance.ID)
+	}
+}
+
+func TestConfigExampleLayout(t *testing.T) {
+	data, err := os.ReadFile("../config.example.yml")
+	if err != nil {
+		t.Fatalf("read config.example.yml: %v", err)
+	}
+
+	var raw map[string]any
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("parse config.example.yml: %v", err)
+	}
+
+	server, ok := raw["server"].(map[string]any)
+	if !ok {
+		t.Fatalf("config.example.yml is missing the server block")
+	}
+	for _, key := range []string{"host", "port", "name", "base_path", "request_timeout", "llm_request_timeout", "safeguards", "sse_keep_alive", "trace"} {
+		if _, ok := server[key]; !ok {
+			t.Fatalf("config.example.yml server block is missing %q (instance block may be misplaced)", key)
+		}
+	}
+	if _, ok := server["id"]; ok {
+		t.Fatalf("config.example.yml server block unexpectedly contains instance id")
+	}
+
+	instance, ok := raw["instance"].(map[string]any)
+	if !ok {
+		t.Fatalf("config.example.yml is missing the instance block")
+	}
+	if _, ok := instance["id"]; !ok {
+		t.Fatalf("config.example.yml instance block is missing id")
+	}
+}
+
+func TestCacheWatcherPostgresUsesDBDSN(t *testing.T) {
+	cfg, _, err := loadConfig(writeTestConfig(t, `
+db:
+  dialect: postgres
+  dsn: "postgres://axonhub:secret@127.0.0.1:5432/axonhub?sslmode=disable"
+cache:
+  mode: memory
+  watcher:
+    mode: postgres
+`))
+	if err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
+	}
+	if cfg.Cache.Watcher.Postgres.DSN != cfg.DB.DSN {
+		t.Fatalf("watcher postgres dsn = %q, want db dsn %q", cfg.Cache.Watcher.Postgres.DSN, cfg.DB.DSN)
+	}
+	wc := cfg.Cache.WatcherConfig()
+	if wc.Mode != "postgres" || wc.Postgres.DSN != cfg.DB.DSN {
+		t.Fatalf("WatcherConfig() = %+v", wc)
+	}
+	if cfg.Cache.UsesRedis() {
+		t.Fatal("memory cache with postgres watcher must not depend on Redis")
+	}
+}
+
+func TestCacheWatcherPostgresConfigValidation(t *testing.T) {
+	if _, _, err := loadConfig(writeTestConfig(t, `
+cache:
+  mode: memory
+  watcher:
+    mode: postgres
+`)); err == nil {
+		t.Fatal("postgres watcher without dsn or postgres db was accepted")
+	}
+
+	cfg, _, err := loadConfig(writeTestConfig(t, `
+cache:
+  mode: memory
+  watcher:
+    mode: postgres
+    postgres:
+      dsn: "postgres://u:p@127.0.0.1:5432/axonhub?sslmode=disable"
+`))
+	if err != nil {
+		t.Fatalf("explicit watcher dsn rejected: %v", err)
+	}
+	if cfg.Cache.Watcher.Postgres.DSN != "postgres://u:p@127.0.0.1:5432/axonhub?sslmode=disable" {
+		t.Fatalf("explicit watcher dsn = %q", cfg.Cache.Watcher.Postgres.DSN)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/samber/lo"
 	"go.uber.org/fx"
 	"go.uber.org/zap"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/build"
@@ -699,6 +701,163 @@ type SystemService struct {
 	timeLocation *time.Location
 
 	missing missingSystemValues
+	warmed  atomic.Bool
+
+	staleMu     sync.RWMutex
+	staleValues map[string]ent.System
+	refreshSF   singleflight.Group
+
+	reconcileStopCh   chan struct{}
+	reconcileStopOnce sync.Once
+	startOnce         sync.Once
+}
+
+// systemReconcileInterval bounds how long a node's memory copy of system
+// settings can diverge from the database when no invalidation event arrives.
+// It replaces a short memory TTL as the freshness mechanism: memory entries
+// live long (see xcache defaults), and this loop converges every node to the
+// committed database state on its own schedule.
+const systemReconcileInterval = 60 * time.Second
+
+// Start begins the reconcile loop. The first reconcile runs synchronously so
+// the memory layer is warm when the server starts accepting requests; later
+// runs happen in the background on a fixed interval.
+func (s *SystemService) Start() {
+	s.startOnce.Do(func() {
+		if s.reconcileStopCh != nil {
+			// Already running (or not startable); nothing to do.
+			return
+		}
+
+		if s.db == nil {
+			return
+		}
+
+		s.reconcile(context.Background())
+		s.warmed.Store(true)
+		s.startReconcileLoop()
+	})
+}
+
+// startReconcileLoop keeps this node's memory copy of system settings close to
+// the database without relying on cross-instance invalidation, on a fixed
+// interval. The synchronous first run happens in Start before this loop starts.
+func (s *SystemService) startReconcileLoop() {
+	if s.db == nil {
+		return
+	}
+
+	s.reconcileStopCh = make(chan struct{})
+
+	go func() {
+		ctx := context.Background()
+
+		run := func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					log.Error(ctx, "system settings reconcile panicked", log.Any("panic", rec))
+				}
+			}()
+
+			s.reconcile(ctx)
+		}
+
+		ticker := time.NewTicker(systemReconcileInterval)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-s.reconcileStopCh:
+				return
+			case <-ticker.C:
+				run()
+			}
+		}
+	}()
+}
+
+// Stop halts the reconcile loop. Safe to call more than once.
+func (s *SystemService) Stop() {
+	s.reconcileStopOnce.Do(func() {
+		if s.reconcileStopCh != nil {
+			close(s.reconcileStopCh)
+		}
+	})
+}
+
+// reconcile reads all system rows from the database (one host read) and
+// refreshes cache entries whose value differs, updating both cache layers.
+// Unchanged keys are skipped, so steady-state cost is a single database query
+// per interval and no cache writes. This bounds cross-node staleness without
+// Redis invalidation events and refreshes the Redis TTL for changed keys.
+func (s *SystemService) reconcile(ctx context.Context) {
+	generation := s.missing.snapshot()
+
+	rows, err := s.queryAllSystemRows(ctx)
+	if err != nil {
+		log.Warn(ctx, "system settings reconcile: query failed", log.Cause(err))
+		return
+	}
+
+	refreshed := 0
+
+	var (
+		wg  sync.WaitGroup
+		mu  sync.Mutex
+		sem = make(chan struct{}, 8)
+	)
+
+	for i := range rows {
+		row := rows[i]
+		cacheKey := "system:" + row.Key
+
+		wg.Add(1)
+
+		sem <- struct{}{}
+
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			defer func() {
+				if rec := recover(); rec != nil {
+					log.Error(ctx, "system settings reconcile worker panicked", log.Any("panic", rec))
+				}
+			}()
+
+			if v, err := s.Cache.Get(ctx, cacheKey); err == nil && v.Value == row.Value {
+				s.rememberStaleSystemValue(row.Key, *row)
+
+				return
+			}
+
+			if !s.rememberSystemValue(ctx, generation, *row) {
+				return
+			}
+
+			mu.Lock()
+			refreshed++
+			mu.Unlock()
+		}()
+	}
+
+	wg.Wait()
+
+	log.Info(ctx, "system settings reconciled",
+		log.Int("keys", len(rows)),
+		log.Int("refreshed", refreshed))
+}
+
+// queryAllSystemRows reads every system settings row, bypassing the caches, as
+// a host read. The settings table is small and admin-managed; the limit is a
+// runaway guard, not an expected bound.
+func (s *SystemService) queryAllSystemRows(ctx context.Context) ([]*ent.System, error) {
+	if s.entFromContext(ctx) == nil {
+		return nil, nil
+	}
+
+	return authz.RunAsHost(ctx, s.entFromContext(ctx), "system-settings-reconcile", func(hostCtx context.Context) ([]*ent.System, error) {
+		return ent.FromContext(hostCtx).System.Query().Limit(1000).All(hostCtx)
+	})
 }
 
 func (s *SystemService) IsInitialized(ctx context.Context) (bool, error) {
@@ -946,7 +1105,7 @@ func (s *SystemService) SetTitle(ctx context.Context, title string) error {
 
 // systemValueMissingTTL bounds how long another instance keeps using a default after the key is
 // saved for the first time; the instance that saves it forgets the miss immediately.
-const systemValueMissingTTL = 10 * time.Second
+const systemValueMissingTTL = 5 * time.Minute
 
 // errSystemValueNotSet is returned for keys known to have no row; it satisfies ent.IsNotFound
 // so callers keep falling back to their defaults.
@@ -985,6 +1144,13 @@ func (m *missingSystemValues) contains(key string, now time.Time) bool {
 
 // snapshot returns the write generation; take it before querying the database.
 func (m *missingSystemValues) snapshot() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return m.generation
+}
+
+func (m *missingSystemValues) current() uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -1036,6 +1202,27 @@ func (s *SystemService) getSystemValue(ctx context.Context, key string) (string,
 		return v.Value, nil
 	}
 
+	if s.warmed.Load() && s.Cache.GetType() != "noop" {
+		// Stale-while-revalidate: after Start has reconciled all rows, the
+		// request path never waits for the database. A known value is served
+		// from the local copy and refreshed in the background; an unknown key
+		// falls back to its default (not found) while the refresh confirms it.
+		if v, ok := s.staleSystemValue(key); ok {
+			s.refreshSystemValueAsync(ctx, key)
+
+			return v.Value, nil
+		}
+
+		now := time.Now()
+		if s.missing.contains(key, now) {
+			return "", fmt.Errorf("failed to get system value: %w", errSystemValueNotSet)
+		}
+
+		s.refreshSystemValueAsync(ctx, key)
+
+		return "", fmt.Errorf("failed to get system value: %w", errSystemValueNotSet)
+	}
+
 	now := time.Now()
 	if s.missing.contains(key, now) {
 		return "", fmt.Errorf("failed to get system value: %w", errSystemValueNotSet)
@@ -1052,9 +1239,88 @@ func (s *SystemService) getSystemValue(ctx context.Context, key string) (string,
 		return "", fmt.Errorf("failed to get system value: %w", err)
 	}
 
-	_ = s.Cache.Set(ctx, cacheKey, *sys)
+	s.rememberSystemValue(ctx, generation, *sys)
 
 	return sys.Value, nil
+}
+
+// staleSystemValue returns the last value this node observed for key. It is
+// kept outside the expiring shared cache so an expired entry can still serve
+// the request while a background refresh runs.
+func (s *SystemService) staleSystemValue(key string) (ent.System, bool) {
+	s.staleMu.RLock()
+	defer s.staleMu.RUnlock()
+
+	v, ok := s.staleValues[key]
+
+	return v, ok
+}
+
+func (s *SystemService) rememberStaleSystemValue(key string, sys ent.System) {
+	if s.Cache.GetType() == "noop" {
+		return
+	}
+
+	s.staleMu.Lock()
+	if s.staleValues == nil {
+		s.staleValues = make(map[string]ent.System)
+	}
+	s.staleValues[key] = sys
+	s.staleMu.Unlock()
+}
+
+func (s *SystemService) forgetStaleSystemValue(key string) {
+	s.staleMu.Lock()
+	delete(s.staleValues, key)
+	s.staleMu.Unlock()
+}
+
+func (s *SystemService) rememberSystemValue(ctx context.Context, generation uint64, sys ent.System) bool {
+	if s.missing.current() != generation {
+		return false
+	}
+
+	s.rememberStaleSystemValue(sys.Key, sys)
+
+	if err := s.Cache.Set(ctx, "system:"+sys.Key, sys); err != nil {
+		log.Warn(ctx, "failed to cache system value", log.String("key", sys.Key), log.Cause(err))
+
+		return false
+	}
+
+	return true
+}
+
+// refreshSystemValueAsync refreshes one system setting off the request path.
+// It preserves the request context values (notably the transaction-free ent
+// client) but not its cancellation, and a local write invalidates its result
+// through the generation check.
+func (s *SystemService) refreshSystemValueAsync(ctx context.Context, key string) {
+	s.refreshSF.DoChan(key, func() (any, error) {
+		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+
+		generation := s.missing.snapshot()
+
+		sys, err := s.querySystemRow(refreshCtx, key)
+		if err != nil {
+			if ent.IsNotFound(err) {
+				if s.missing.current() == generation {
+					s.forgetStaleSystemValue(key)
+				}
+				s.missing.remember(key, generation, time.Now())
+			} else {
+				log.Warn(refreshCtx, "system setting background refresh failed",
+					log.String("key", key), log.Cause(err))
+			}
+
+			return nil, nil
+		}
+
+		s.rememberSystemValue(refreshCtx, generation, *sys)
+
+		return nil, nil
+	})
 }
 
 // querySystemRow reads a setting row from the database, bypassing the caches, as a host read that
@@ -1588,6 +1854,7 @@ func (s *SystemService) invalidateSystemValueCache(ctx context.Context, key stri
 
 func (s *SystemService) dropSystemValueCache(ctx context.Context, key string) {
 	s.missing.forget(key)
+	s.forgetStaleSystemValue(key)
 
 	if err := s.Cache.Delete(ctx, "system:"+key); err != nil {
 		log.Warn(ctx, "failed to invalidate cache", log.String("key", key), log.Cause(err))

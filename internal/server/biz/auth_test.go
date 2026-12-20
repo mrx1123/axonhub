@@ -428,6 +428,7 @@ func TestAuthService_AuthenticateAPIKey(t *testing.T) {
 		SetProject(testProject).
 		Save(ctx)
 	require.NoError(t, err)
+	authService.APIKeyService.APIKeyCache.Set(buildAPIKeyCacheKey(apiKey.Key), apiKey)
 
 	// Test successful API key authentication
 	authenticatedAPIKey, err := authService.AuthenticateAPIKey(ctx, apiKeyString)
@@ -449,9 +450,7 @@ func TestAuthService_AuthenticateAPIKey(t *testing.T) {
 	_, err = authService.APIKeyService.UpdateAPIKeyStatus(ctx, apiKey.ID, "disabled")
 	require.NoError(t, err)
 
-	// Synchronously invalidate the cache for testing (async notification may not complete in time)
-	authService.APIKeyService.APIKeyCache.Invalidate(buildAPIKeyCacheKey(apiKeyString))
-
+	// UpdateAPIKeyStatus refreshes the local cache from the mutated row.
 	_, err = authService.AuthenticateAPIKey(ctx, apiKeyString)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "api key not enabled")
@@ -460,9 +459,6 @@ func TestAuthService_AuthenticateAPIKey(t *testing.T) {
 	// First, re-enable the API key
 	_, err = authService.APIKeyService.UpdateAPIKeyStatus(ctx, apiKey.ID, "enabled")
 	require.NoError(t, err)
-
-	// Synchronously invalidate the cache for testing
-	authService.APIKeyService.APIKeyCache.Invalidate(buildAPIKeyCacheKey(apiKeyString))
 
 	// Then archive the project (making it inactive)
 	_, err = client.Project.UpdateOneID(testProject.ID).
@@ -516,6 +512,7 @@ func TestAuthService_AuthenticateNoAuth(t *testing.T) {
 		SetStatus(apikey.StatusEnabled).
 		Save(ctx)
 	require.NoError(t, err)
+	authService.APIKeyService.APIKeyCache.Set(buildAPIKeyCacheKey(noAuthKey.Key), noAuthKey)
 
 	_, err = authService.AuthenticateAPIKey(ctx, NoAuthAPIKeyValue)
 	require.Error(t, err)
@@ -682,6 +679,7 @@ func TestAuthService_CacheExpiration(t *testing.T) {
 		SetProject(testProject).
 		Save(ctx)
 	require.NoError(t, err)
+	authService.APIKeyService.APIKeyCache.Set(buildAPIKeyCacheKey(apiKey.Key), apiKey)
 
 	// First call - should cache the result
 	authenticatedAPIKey, err := authService.AuthenticateAPIKey(ctx, apiKeyString)

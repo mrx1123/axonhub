@@ -3,9 +3,11 @@ package biz
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"go.uber.org/fx"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/contexts"
@@ -64,14 +66,18 @@ type PromptService struct {
 
 	// latestUpdate 记录最新的 prompt 更新时间，用于优化定时加载
 	latestCachedUpdateTime *xmap.Map[int, time.Time]
+
+	// reloadSF deduplicates background prompt loads on a cold request miss.
+	reloadSF singleflight.Group
 }
 
 func (svc *PromptService) RegisterScheduledTasks(ctx context.Context, s *scheduler.Scheduler) error {
 	return s.Register(ctx, scheduler.TaskSpec{
-		Name:        "prompt-cache",
-		Description: "Refresh prompt cache every minute",
-		CronExpr:    "*/1 * * * *",
-		Timezone:    "UTC",
+		Name:           "prompt-cache",
+		Description:    "Refresh prompt cache every minute",
+		RunOnFollowers: true,
+		CronExpr:       "*/1 * * * *",
+		Timezone:       "UTC",
 	}, svc.loadPromptsPeriodic)
 }
 
@@ -401,22 +407,22 @@ func (svc *PromptService) loadPrompts(ctx context.Context, projectID int) error 
 	return nil
 }
 
+// GetEnabledPrompts returns the locally cached enabled prompts. A cold miss
+// (for example a project created after startup, or an Initialize failure)
+// schedules a background load and returns no prompts immediately instead of
+// blocking the request on the database.
 func (svc *PromptService) GetEnabledPrompts(ctx context.Context, projectID int) ([]*ent.Prompt, error) {
 	if prompts, ok := svc.cachedEnabledPrompts.Load(projectID); ok {
 		return prompts, nil
 	}
 
-	if err := svc.loadPrompts(ctx, projectID); err != nil {
-		return nil, err
-	}
+	svc.asyncReloadPrompts(projectID)
 
-	prompts, _ := svc.cachedEnabledPrompts.Load(projectID)
-
-	return prompts, nil
+	return nil, nil
 }
 
 func (svc *PromptService) asyncReloadPrompts(projectID int) {
-	go func() {
+	svc.reloadSF.DoChan(strconv.Itoa(projectID), func() (any, error) {
 		defer func() {
 			if r := recover(); r != nil {
 				log.Error(context.Background(), "panic in async reload prompts", log.Any("panic", r))
@@ -432,5 +438,7 @@ func (svc *PromptService) asyncReloadPrompts(projectID int) {
 		if reloadErr := svc.loadPrompts(reloadCtx, projectID); reloadErr != nil {
 			log.Error(reloadCtx, "failed to reload prompts", log.Int("project_id", projectID), log.Cause(reloadErr))
 		}
-	}()
+
+		return nil, nil
+	})
 }

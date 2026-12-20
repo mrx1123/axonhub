@@ -40,11 +40,16 @@ type kimiCodeBoosterWallet struct {
 }
 
 type KimiCodeQuotaChecker struct {
-	httpClient *httpclient.HttpClient
+	httpClient    *httpclient.HttpClient
+	proxyResolver ChannelProxyResolver
 }
 
 func NewKimiCodeQuotaChecker(httpClient *httpclient.HttpClient) *KimiCodeQuotaChecker {
 	return &KimiCodeQuotaChecker{httpClient: httpClient}
+}
+
+func (c *KimiCodeQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
 }
 
 func (c *KimiCodeQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
@@ -64,8 +69,8 @@ func (c *KimiCodeQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) 
 		Build()
 
 	hc := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = c.httpClient.WithProxy(proxy)
 	}
 
 	resp, err := hc.Do(ctx, request)

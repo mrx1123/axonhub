@@ -118,14 +118,15 @@ func NewUsageLogService(ent *ent.Client, systemService *SystemService, channelSe
 
 // CreateUsageLogParams represents the parameters for creating a usage log.
 type CreateUsageLogParams struct {
-	RequestID     int
-	ProjectID     int
-	ChannelID     int
-	ActualModelID string // The channel actual model ID, not the request model ID.
-	Usage         *llm.Usage
-	Source        usagelog.Source
-	Format        string
-	APIKeyID      *int
+	RequestID      int
+	ProjectID      int
+	ChannelID      int
+	ActualModelID  string // The channel actual model ID, not the request model ID.
+	Usage          *llm.Usage
+	Source         usagelog.Source
+	Format         string
+	APIKeyID       *int
+	WriteBehindKey string
 }
 
 // CreateUsageLog creates a new usage log record from LLM response usage data.
@@ -146,6 +147,10 @@ func (s *UsageLogService) CreateUsageLog(ctx context.Context, params CreateUsage
 		SetTotalTokens(params.Usage.TotalTokens).
 		SetSource(params.Source).
 		SetFormat(params.Format)
+
+	if params.WriteBehindKey != "" {
+		mut = mut.SetWriteBehindKey(params.WriteBehindKey)
+	}
 
 	if params.APIKeyID != nil {
 		mut = mut.SetAPIKeyID(*params.APIKeyID)
@@ -216,23 +221,34 @@ func (s *UsageLogService) CreateUsageLogFromRequest(
 	request *ent.Request,
 	requestExec *ent.RequestExecution,
 	usage *llm.Usage,
+	writeBehindKey ...string,
 ) (*ent.UsageLog, error) {
 	if request == nil || usage == nil {
 		return nil, nil
 	}
 
-	s.recordChatTokens(ctx, requestExec, usage)
-
-	return s.CreateUsageLog(ctx, CreateUsageLogParams{
-		RequestID:     request.ID,
-		ProjectID:     request.ProjectID,
-		ChannelID:     requestExec.ChannelID,
-		ActualModelID: requestExec.ModelID,
-		Usage:         usage,
-		Source:        usagelog.Source(request.Source),
-		Format:        request.Format,
-		APIKeyID:      lo.ToPtr(request.APIKeyID),
+	key := ""
+	if len(writeBehindKey) > 0 {
+		key = writeBehindKey[0]
+	}
+	usageLog, err := s.CreateUsageLog(ctx, CreateUsageLogParams{
+		RequestID:      request.ID,
+		ProjectID:      request.ProjectID,
+		ChannelID:      requestExec.ChannelID,
+		ActualModelID:  requestExec.ModelID,
+		Usage:          usage,
+		Source:         usagelog.Source(request.Source),
+		Format:         request.Format,
+		APIKeyID:       lo.ToPtr(request.APIKeyID),
+		WriteBehindKey: key,
 	})
+	if err != nil {
+		return nil, err
+	}
+	if usageLog != nil {
+		s.recordChatTokens(ctx, requestExec, usage)
+	}
+	return usageLog, nil
 }
 
 // recordChatTokens reports the token usage of a chat request to the metrics

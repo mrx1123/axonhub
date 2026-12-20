@@ -58,7 +58,7 @@ func (svc *ProviderQuotaService) groupChannelsByQuotaAccount(channels []*ent.Cha
 			continue
 		}
 
-		groupKey := newQuotaCheckGroupKey(accountKey, ch)
+		groupKey := newQuotaCheckGroupKey(accountKey, svc.resolveChannelProxy(ch))
 		if index, ok := groupIndexes[groupKey]; ok {
 			groups[index].channels = append(groups[index].channels, ch)
 			continue
@@ -74,13 +74,23 @@ func (svc *ProviderQuotaService) groupChannelsByQuotaAccount(channels []*ent.Cha
 	return groups
 }
 
-func newQuotaCheckGroupKey(accountKey string, ch *ent.Channel) quotaCheckGroupKey {
+func newQuotaCheckGroupKey(accountKey string, proxy *httpclient.ProxyConfig) quotaCheckGroupKey {
 	key := quotaCheckGroupKey{accountKey: accountKey}
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		key.proxy = *ch.Settings.Proxy
+	if proxy != nil {
+		key.proxy = *proxy
 		key.hasProxy = true
 	}
 	return key
+}
+
+func (svc *ProviderQuotaService) resolveChannelProxy(ch *ent.Channel) *httpclient.ProxyConfig {
+	if svc.channelProxyResolver != nil {
+		return svc.channelProxyResolver(ch)
+	}
+	if ch != nil && ch.Settings != nil {
+		return ch.Settings.Proxy
+	}
+	return nil
 }
 
 func quotaCheckGroupIsDue(group quotaCheckGroup, now time.Time) bool {

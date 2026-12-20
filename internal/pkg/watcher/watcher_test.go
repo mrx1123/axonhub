@@ -2,6 +2,9 @@ package watcher
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,4 +67,75 @@ func TestRedisWatcher_BroadcastAcrossInstances(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("timeout waiting for ch2")
 	}
+}
+
+func TestPostgresWatcher_BroadcastAcrossInstances(t *testing.T) {
+	dsn := os.Getenv("AXONHUB_TEST_PG_DSN")
+	if dsn == "" {
+		t.Skip("AXONHUB_TEST_PG_DSN not set; skipping real-Postgres watcher test")
+	}
+
+	channel := fmt.Sprintf("axonhub:test:watcher:%d", time.Now().UnixNano())
+	w1, err := NewPostgresWatcher[int](dsn, PostgresWatcherOptions{Channel: channel, Buffer: 1})
+	require.NoError(t, err)
+	w2, err := NewPostgresWatcher[int](dsn, PostgresWatcherOptions{Channel: channel, Buffer: 1})
+	require.NoError(t, err)
+
+	ch1, stop1 := w1.Watch()
+	ch2, stop2 := w2.Watch()
+	defer stop1()
+	defer stop2()
+
+	got1, got2 := false, false
+	deadline := time.After(5 * time.Second)
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	ctx := context.Background()
+	for !(got1 && got2) {
+		select {
+		case v := <-ch1:
+			require.Equal(t, 42, v)
+			got1 = true
+		case v := <-ch2:
+			require.Equal(t, 42, v)
+			got2 = true
+		case <-tick.C:
+			require.NoError(t, w1.Notify(ctx, 42))
+		case <-deadline:
+			t.Fatalf("timeout waiting for postgres watcher broadcast: got1=%v got2=%v", got1, got2)
+		}
+	}
+
+	// The factory wires the same implementation.
+	w3, err := NewWatcherFromConfig[int](Config{
+		Mode:     ModePostgres,
+		Postgres: PostgresConfig{DSN: dsn},
+	}, WatcherFromConfigOptions{Channel: channel + ":factory", Buffer: 1})
+	require.NoError(t, err)
+	chF, stopF := w3.Watch()
+	defer stopF()
+	deadline = time.After(5 * time.Second)
+	for {
+		select {
+		case v := <-chF:
+			require.Equal(t, 7, v)
+			goto factoryDone
+		case <-tick.C:
+			require.NoError(t, w3.Notify(ctx, 7))
+		case <-deadline:
+			t.Fatal("timeout waiting for postgres watcher factory event")
+		}
+	}
+factoryDone:
+}
+
+func TestPostgresWatcher_RejectsOversizedPayload(t *testing.T) {
+	w, err := NewPostgresWatcher[string]("postgres://unused", PostgresWatcherOptions{Channel: "axonhub:test:oversized"})
+	require.NoError(t, err)
+	require.Error(t, w.Notify(context.Background(), strings.Repeat("x", 8000)))
+}
+
+func TestWatcherFromConfig_PostgresRequiresDSN(t *testing.T) {
+	_, err := NewWatcherFromConfig[int](Config{Mode: ModePostgres}, WatcherFromConfigOptions{Channel: "axonhub:test"})
+	require.Error(t, err)
 }

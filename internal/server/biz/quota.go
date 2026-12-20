@@ -2,15 +2,20 @@ package biz
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
+	"sync"
 	"time"
 
 	"entgo.io/ent/dialect/sql"
 	"github.com/shopspring/decimal"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/ent"
 	"github.com/looplj/axonhub/internal/ent/usagelog"
+	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/pkg/xtime"
 )
@@ -38,16 +43,248 @@ type QuotaResult struct {
 	Usage  QuotaUsage
 }
 
+// quotaCheckCacheTTL keeps the per-key runtime quota decision local. Quota is
+// a node-local admission control: a hot request must not query usage_logs in
+// a remote database. Expired decisions are served stale and refreshed in the
+// background; local usage writes remain visible on the next TTL cycle.
+const quotaCheckCacheTTL = 5 * time.Minute
+
+type quotaCheckCacheEntry struct {
+	result  QuotaCheckResult
+	expires time.Time
+	dirty   bool
+}
+
 type QuotaService struct {
 	ent    *ent.Client
 	system *SystemService
+
+	quotaCacheMu    sync.RWMutex
+	quotaCache      map[string]quotaCheckCacheEntry
+	quotaSeen       map[int]struct{}
+	quotaDirty      map[int]struct{}
+	quotaGeneration map[int]uint64
+	quotaRefresh    singleflight.Group
 }
 
 func NewQuotaService(entClient *ent.Client, systemService *SystemService) *QuotaService {
-	return &QuotaService{ent: entClient, system: systemService}
+	svc := &QuotaService{
+		ent:             entClient,
+		system:          systemService,
+		quotaCache:      make(map[string]quotaCheckCacheEntry),
+		quotaSeen:       make(map[int]struct{}),
+		quotaDirty:      make(map[int]struct{}),
+		quotaGeneration: make(map[int]uint64),
+	}
+	svc.installUsageHook()
+	return svc
+}
+
+// installUsageHook marks a key's cached quota decisions stale after its usage
+// rows are committed, so local usage writes are visible on the next check
+// instead of waiting for the cache TTL.
+func (s *QuotaService) installUsageHook() {
+	if s.ent == nil {
+		return
+	}
+	s.ent.UsageLog.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, mutation ent.Mutation) (ent.Value, error) {
+			m, ok := mutation.(*ent.UsageLogMutation)
+			if !ok {
+				return next.Mutate(ctx, mutation)
+			}
+			ids := make(map[int]struct{}, 2)
+			if id, ok := m.APIKeyID(); ok && id != 0 {
+				ids[id] = struct{}{}
+			}
+			if !m.Op().Is(ent.OpCreate) {
+				if mutationIDs, err := m.IDs(ctx); err == nil && len(mutationIDs) > 0 {
+					client := m.Client()
+					oldIDs, err := authz.RunAsHost(ctx, client, "quota-usage-hook", func(hostCtx context.Context) ([]int, error) {
+						return client.UsageLog.Query().Where(usagelog.IDIn(mutationIDs...)).Select(usagelog.FieldAPIKeyID).Ints(hostCtx)
+					})
+					if err == nil {
+						for _, id := range oldIDs {
+							ids[id] = struct{}{}
+						}
+					}
+				}
+			}
+			value, err := next.Mutate(ctx, mutation)
+			if err != nil {
+				return value, err
+			}
+			if id, ok := m.APIKeyID(); ok && id != 0 {
+				ids[id] = struct{}{}
+			}
+			if len(ids) == 0 {
+				return value, nil
+			}
+			idList := make([]int, 0, len(ids))
+			for id := range ids {
+				idList = append(idList, id)
+			}
+			if tx, txErr := m.Tx(); txErr == nil {
+				ctx = ent.NewTxContext(ctx, tx)
+			}
+			runAfterCommit(ctx, func(context.Context) { s.markQuotaDirty(idList...) })
+			return value, nil
+		})
+	})
 }
 
 func (s *QuotaService) CheckAPIKeyQuota(ctx context.Context, apiKeyID int, quota *objects.APIKeyQuota) (QuotaCheckResult, error) {
+	if quota == nil {
+		return QuotaCheckResult{Allowed: true}, nil
+	}
+
+	cacheKey := s.quotaCheckCacheKey(ctx, apiKeyID, quota)
+
+	// Mark the key as admitted once so committed usage updates invalidate later
+	// decisions, while a truly cold key still fails open once while warming.
+	s.quotaCacheMu.Lock()
+	if s.quotaSeen == nil {
+		s.quotaSeen = make(map[int]struct{})
+	}
+	s.quotaSeen[apiKeyID] = struct{}{}
+	s.quotaCacheMu.Unlock()
+
+	s.quotaCacheMu.RLock()
+	entry, ok := s.quotaCache[cacheKey]
+	_, dirtyID := s.quotaDirty[apiKeyID]
+	generation := s.quotaGeneration[apiKeyID]
+	s.quotaCacheMu.RUnlock()
+
+	if dirtyID || (ok && entry.dirty) {
+		// A local usage write landed since this decision was cached. Recompute
+		// synchronously so a quota cannot stay over-admitted for the whole TTL.
+		result, err := s.checkAPIKeyQuota(ctx, apiKeyID, quota)
+		if err != nil {
+			return QuotaCheckResult{}, err
+		}
+		if s.storeQuotaCheckResultIfGeneration(apiKeyID, cacheKey, result, generation) {
+			s.clearQuotaDirtyIfGeneration(apiKeyID, generation)
+		}
+		return result, nil
+	}
+
+	if ok {
+		if time.Now().After(entry.expires) {
+			s.refreshQuotaCheckAsync(ctx, apiKeyID, quota, cacheKey, generation)
+		}
+
+		return entry.result, nil
+	}
+
+	// Cold miss: admission is node-local and the request path must never block
+	// on usage_logs/requests aggregates. Fail open for this request while the
+	// exact decision is computed in the background and cached.
+	loc := time.UTC
+	if s.system != nil {
+		loc = s.system.TimeLocation(ctx)
+	}
+	window, err := quotaWindow(xtime.UTCNow(), quota.Period, loc)
+	if err != nil {
+		return QuotaCheckResult{}, err
+	}
+	s.refreshQuotaCheckAsync(ctx, apiKeyID, quota, cacheKey, generation)
+
+	return QuotaCheckResult{Allowed: true, Window: window}, nil
+}
+
+func (s *QuotaService) quotaCheckCacheKey(ctx context.Context, apiKeyID int, quota *objects.APIKeyQuota) string {
+	encoded, err := json.Marshal(quota)
+	if err != nil {
+		encoded = []byte(fmt.Sprintf("%+v", quota))
+	}
+
+	loc := time.UTC
+	if s.system != nil {
+		loc = s.system.TimeLocation(ctx)
+	}
+
+	return fmt.Sprintf("%d:%s:%s", apiKeyID, encoded, loc.String())
+}
+
+func (s *QuotaService) storeQuotaCheckResult(cacheKey string, result QuotaCheckResult) {
+	s.quotaCacheMu.Lock()
+	if s.quotaCache == nil {
+		s.quotaCache = make(map[string]quotaCheckCacheEntry)
+	}
+	s.quotaCache[cacheKey] = quotaCheckCacheEntry{result: result, expires: time.Now().Add(quotaCheckCacheTTL)}
+	s.quotaCacheMu.Unlock()
+}
+
+func (s *QuotaService) storeQuotaCheckResultIfGeneration(apiKeyID int, cacheKey string, result QuotaCheckResult, generation uint64) bool {
+	s.quotaCacheMu.Lock()
+	defer s.quotaCacheMu.Unlock()
+	if s.quotaGeneration[apiKeyID] != generation {
+		return false
+	}
+	if s.quotaCache == nil {
+		s.quotaCache = make(map[string]quotaCheckCacheEntry)
+	}
+	s.quotaCache[cacheKey] = quotaCheckCacheEntry{result: result, expires: time.Now().Add(quotaCheckCacheTTL)}
+	return true
+}
+
+func (s *QuotaService) markQuotaDirty(ids ...int) {
+	s.quotaCacheMu.Lock()
+	defer s.quotaCacheMu.Unlock()
+	if s.quotaDirty == nil {
+		s.quotaDirty = make(map[int]struct{})
+	}
+	if s.quotaGeneration == nil {
+		s.quotaGeneration = make(map[int]uint64)
+	}
+	for _, id := range ids {
+		if id == 0 {
+			continue
+		}
+		if _, seen := s.quotaSeen[id]; !seen {
+			continue
+		}
+		s.quotaDirty[id] = struct{}{}
+		s.quotaGeneration[id]++
+		prefix := fmt.Sprintf("%d:", id)
+		for cacheKey, entry := range s.quotaCache {
+			if strings.HasPrefix(cacheKey, prefix) {
+				entry.dirty = true
+				s.quotaCache[cacheKey] = entry
+				s.quotaRefresh.Forget(cacheKey)
+			}
+		}
+	}
+}
+
+func (s *QuotaService) clearQuotaDirtyIfGeneration(apiKeyID int, generation uint64) {
+	s.quotaCacheMu.Lock()
+	if s.quotaGeneration[apiKeyID] == generation {
+		delete(s.quotaDirty, apiKeyID)
+	}
+	s.quotaCacheMu.Unlock()
+}
+
+func (s *QuotaService) refreshQuotaCheckAsync(ctx context.Context, apiKeyID int, quota *objects.APIKeyQuota, cacheKey string, generation uint64) {
+	s.quotaRefresh.DoChan(cacheKey, func() (any, error) {
+		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+
+		result, err := s.checkAPIKeyQuota(refreshCtx, apiKeyID, quota)
+		if err != nil {
+			log.Warn(refreshCtx, "quota check background refresh failed",
+				log.Int("api_key_id", apiKeyID), log.Cause(err))
+
+			return nil, nil
+		}
+
+		s.storeQuotaCheckResultIfGeneration(apiKeyID, cacheKey, result, generation)
+
+		return nil, nil
+	})
+}
+
+func (s *QuotaService) checkAPIKeyQuota(ctx context.Context, apiKeyID int, quota *objects.APIKeyQuota) (QuotaCheckResult, error) {
 	if quota == nil {
 		return QuotaCheckResult{Allowed: true}, nil
 	}

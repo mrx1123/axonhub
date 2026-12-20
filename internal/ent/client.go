@@ -23,6 +23,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/channeloverridetemplate"
 	"github.com/looplj/axonhub/internal/ent/channelprobe"
 	"github.com/looplj/axonhub/internal/ent/datastorage"
+	"github.com/looplj/axonhub/internal/ent/instancechannelproxy"
 	"github.com/looplj/axonhub/internal/ent/invitation"
 	"github.com/looplj/axonhub/internal/ent/model"
 	"github.com/looplj/axonhub/internal/ent/oidcidentity"
@@ -41,6 +42,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/requestbodychunkref"
 	"github.com/looplj/axonhub/internal/ent/requestexecution"
 	"github.com/looplj/axonhub/internal/ent/role"
+	"github.com/looplj/axonhub/internal/ent/schedulerlease"
 	"github.com/looplj/axonhub/internal/ent/system"
 	"github.com/looplj/axonhub/internal/ent/thread"
 	"github.com/looplj/axonhub/internal/ent/trace"
@@ -71,6 +73,8 @@ type Client struct {
 	ChannelProbe *ChannelProbeClient
 	// DataStorage is the client for interacting with the DataStorage builders.
 	DataStorage *DataStorageClient
+	// InstanceChannelProxy is the client for interacting with the InstanceChannelProxy builders.
+	InstanceChannelProxy *InstanceChannelProxyClient
 	// Invitation is the client for interacting with the Invitation builders.
 	Invitation *InvitationClient
 	// Model is the client for interacting with the Model builders.
@@ -107,6 +111,8 @@ type Client struct {
 	RequestExecution *RequestExecutionClient
 	// Role is the client for interacting with the Role builders.
 	Role *RoleClient
+	// SchedulerLease is the client for interacting with the SchedulerLease builders.
+	SchedulerLease *SchedulerLeaseClient
 	// System is the client for interacting with the System builders.
 	System *SystemClient
 	// Thread is the client for interacting with the Thread builders.
@@ -142,6 +148,7 @@ func (c *Client) init() {
 	c.ChannelOverrideTemplate = NewChannelOverrideTemplateClient(c.config)
 	c.ChannelProbe = NewChannelProbeClient(c.config)
 	c.DataStorage = NewDataStorageClient(c.config)
+	c.InstanceChannelProxy = NewInstanceChannelProxyClient(c.config)
 	c.Invitation = NewInvitationClient(c.config)
 	c.Model = NewModelClient(c.config)
 	c.OIDCIdentity = NewOIDCIdentityClient(c.config)
@@ -160,6 +167,7 @@ func (c *Client) init() {
 	c.RequestBodyChunkRef = NewRequestBodyChunkRefClient(c.config)
 	c.RequestExecution = NewRequestExecutionClient(c.config)
 	c.Role = NewRoleClient(c.config)
+	c.SchedulerLease = NewSchedulerLeaseClient(c.config)
 	c.System = NewSystemClient(c.config)
 	c.Thread = NewThreadClient(c.config)
 	c.Trace = NewTraceClient(c.config)
@@ -267,6 +275,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		ChannelOverrideTemplate:  NewChannelOverrideTemplateClient(cfg),
 		ChannelProbe:             NewChannelProbeClient(cfg),
 		DataStorage:              NewDataStorageClient(cfg),
+		InstanceChannelProxy:     NewInstanceChannelProxyClient(cfg),
 		Invitation:               NewInvitationClient(cfg),
 		Model:                    NewModelClient(cfg),
 		OIDCIdentity:             NewOIDCIdentityClient(cfg),
@@ -285,6 +294,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		RequestBodyChunkRef:      NewRequestBodyChunkRefClient(cfg),
 		RequestExecution:         NewRequestExecutionClient(cfg),
 		Role:                     NewRoleClient(cfg),
+		SchedulerLease:           NewSchedulerLeaseClient(cfg),
 		System:                   NewSystemClient(cfg),
 		Thread:                   NewThreadClient(cfg),
 		Trace:                    NewTraceClient(cfg),
@@ -319,6 +329,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		ChannelOverrideTemplate:  NewChannelOverrideTemplateClient(cfg),
 		ChannelProbe:             NewChannelProbeClient(cfg),
 		DataStorage:              NewDataStorageClient(cfg),
+		InstanceChannelProxy:     NewInstanceChannelProxyClient(cfg),
 		Invitation:               NewInvitationClient(cfg),
 		Model:                    NewModelClient(cfg),
 		OIDCIdentity:             NewOIDCIdentityClient(cfg),
@@ -337,6 +348,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		RequestBodyChunkRef:      NewRequestBodyChunkRefClient(cfg),
 		RequestExecution:         NewRequestExecutionClient(cfg),
 		Role:                     NewRoleClient(cfg),
+		SchedulerLease:           NewSchedulerLeaseClient(cfg),
 		System:                   NewSystemClient(cfg),
 		Thread:                   NewThreadClient(cfg),
 		Trace:                    NewTraceClient(cfg),
@@ -375,12 +387,12 @@ func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
 		c.APIKey, c.APIKeyProfileTemplate, c.Channel, c.ChannelModelPrice,
 		c.ChannelModelPriceVersion, c.ChannelOverrideTemplate, c.ChannelProbe,
-		c.DataStorage, c.Invitation, c.Model, c.OIDCIdentity, c.Plugin,
-		c.PluginSchedule, c.PluginScheduleRun, c.PluginStorage, c.PluginTableOperation,
-		c.PluginTableStorage, c.Project, c.Prompt, c.PromptProtectionRule,
-		c.ProviderQuotaStatus, c.Request, c.RequestBodyChunk, c.RequestBodyChunkRef,
-		c.RequestExecution, c.Role, c.System, c.Thread, c.Trace, c.UsageLog, c.User,
-		c.UserProject, c.UserRole,
+		c.DataStorage, c.InstanceChannelProxy, c.Invitation, c.Model, c.OIDCIdentity,
+		c.Plugin, c.PluginSchedule, c.PluginScheduleRun, c.PluginStorage,
+		c.PluginTableOperation, c.PluginTableStorage, c.Project, c.Prompt,
+		c.PromptProtectionRule, c.ProviderQuotaStatus, c.Request, c.RequestBodyChunk,
+		c.RequestBodyChunkRef, c.RequestExecution, c.Role, c.SchedulerLease, c.System,
+		c.Thread, c.Trace, c.UsageLog, c.User, c.UserProject, c.UserRole,
 	} {
 		n.Use(hooks...)
 	}
@@ -392,12 +404,12 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
 		c.APIKey, c.APIKeyProfileTemplate, c.Channel, c.ChannelModelPrice,
 		c.ChannelModelPriceVersion, c.ChannelOverrideTemplate, c.ChannelProbe,
-		c.DataStorage, c.Invitation, c.Model, c.OIDCIdentity, c.Plugin,
-		c.PluginSchedule, c.PluginScheduleRun, c.PluginStorage, c.PluginTableOperation,
-		c.PluginTableStorage, c.Project, c.Prompt, c.PromptProtectionRule,
-		c.ProviderQuotaStatus, c.Request, c.RequestBodyChunk, c.RequestBodyChunkRef,
-		c.RequestExecution, c.Role, c.System, c.Thread, c.Trace, c.UsageLog, c.User,
-		c.UserProject, c.UserRole,
+		c.DataStorage, c.InstanceChannelProxy, c.Invitation, c.Model, c.OIDCIdentity,
+		c.Plugin, c.PluginSchedule, c.PluginScheduleRun, c.PluginStorage,
+		c.PluginTableOperation, c.PluginTableStorage, c.Project, c.Prompt,
+		c.PromptProtectionRule, c.ProviderQuotaStatus, c.Request, c.RequestBodyChunk,
+		c.RequestBodyChunkRef, c.RequestExecution, c.Role, c.SchedulerLease, c.System,
+		c.Thread, c.Trace, c.UsageLog, c.User, c.UserProject, c.UserRole,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -422,6 +434,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.ChannelProbe.mutate(ctx, m)
 	case *DataStorageMutation:
 		return c.DataStorage.mutate(ctx, m)
+	case *InstanceChannelProxyMutation:
+		return c.InstanceChannelProxy.mutate(ctx, m)
 	case *InvitationMutation:
 		return c.Invitation.mutate(ctx, m)
 	case *ModelMutation:
@@ -458,6 +472,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.RequestExecution.mutate(ctx, m)
 	case *RoleMutation:
 		return c.Role.mutate(ctx, m)
+	case *SchedulerLeaseMutation:
+		return c.SchedulerLease.mutate(ctx, m)
 	case *SystemMutation:
 		return c.System.mutate(ctx, m)
 	case *ThreadMutation:
@@ -1823,6 +1839,139 @@ func (c *DataStorageClient) mutate(ctx context.Context, m *DataStorageMutation) 
 		return (&DataStorageDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown DataStorage mutation op: %q", m.Op())
+	}
+}
+
+// InstanceChannelProxyClient is a client for the InstanceChannelProxy schema.
+type InstanceChannelProxyClient struct {
+	config
+}
+
+// NewInstanceChannelProxyClient returns a client for the InstanceChannelProxy from the given config.
+func NewInstanceChannelProxyClient(c config) *InstanceChannelProxyClient {
+	return &InstanceChannelProxyClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `instancechannelproxy.Hooks(f(g(h())))`.
+func (c *InstanceChannelProxyClient) Use(hooks ...Hook) {
+	c.hooks.InstanceChannelProxy = append(c.hooks.InstanceChannelProxy, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `instancechannelproxy.Intercept(f(g(h())))`.
+func (c *InstanceChannelProxyClient) Intercept(interceptors ...Interceptor) {
+	c.inters.InstanceChannelProxy = append(c.inters.InstanceChannelProxy, interceptors...)
+}
+
+// Create returns a builder for creating a InstanceChannelProxy entity.
+func (c *InstanceChannelProxyClient) Create() *InstanceChannelProxyCreate {
+	mutation := newInstanceChannelProxyMutation(c.config, OpCreate)
+	return &InstanceChannelProxyCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of InstanceChannelProxy entities.
+func (c *InstanceChannelProxyClient) CreateBulk(builders ...*InstanceChannelProxyCreate) *InstanceChannelProxyCreateBulk {
+	return &InstanceChannelProxyCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *InstanceChannelProxyClient) MapCreateBulk(slice any, setFunc func(*InstanceChannelProxyCreate, int)) *InstanceChannelProxyCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &InstanceChannelProxyCreateBulk{err: fmt.Errorf("calling to InstanceChannelProxyClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*InstanceChannelProxyCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &InstanceChannelProxyCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for InstanceChannelProxy.
+func (c *InstanceChannelProxyClient) Update() *InstanceChannelProxyUpdate {
+	mutation := newInstanceChannelProxyMutation(c.config, OpUpdate)
+	return &InstanceChannelProxyUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *InstanceChannelProxyClient) UpdateOne(_m *InstanceChannelProxy) *InstanceChannelProxyUpdateOne {
+	mutation := newInstanceChannelProxyMutation(c.config, OpUpdateOne, withInstanceChannelProxy(_m))
+	return &InstanceChannelProxyUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *InstanceChannelProxyClient) UpdateOneID(id int) *InstanceChannelProxyUpdateOne {
+	mutation := newInstanceChannelProxyMutation(c.config, OpUpdateOne, withInstanceChannelProxyID(id))
+	return &InstanceChannelProxyUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for InstanceChannelProxy.
+func (c *InstanceChannelProxyClient) Delete() *InstanceChannelProxyDelete {
+	mutation := newInstanceChannelProxyMutation(c.config, OpDelete)
+	return &InstanceChannelProxyDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *InstanceChannelProxyClient) DeleteOne(_m *InstanceChannelProxy) *InstanceChannelProxyDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *InstanceChannelProxyClient) DeleteOneID(id int) *InstanceChannelProxyDeleteOne {
+	builder := c.Delete().Where(instancechannelproxy.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &InstanceChannelProxyDeleteOne{builder}
+}
+
+// Query returns a query builder for InstanceChannelProxy.
+func (c *InstanceChannelProxyClient) Query() *InstanceChannelProxyQuery {
+	return &InstanceChannelProxyQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeInstanceChannelProxy},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a InstanceChannelProxy entity by its id.
+func (c *InstanceChannelProxyClient) Get(ctx context.Context, id int) (*InstanceChannelProxy, error) {
+	return c.Query().Where(instancechannelproxy.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *InstanceChannelProxyClient) GetX(ctx context.Context, id int) *InstanceChannelProxy {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *InstanceChannelProxyClient) Hooks() []Hook {
+	return c.hooks.InstanceChannelProxy
+}
+
+// Interceptors returns the client interceptors.
+func (c *InstanceChannelProxyClient) Interceptors() []Interceptor {
+	return c.inters.InstanceChannelProxy
+}
+
+func (c *InstanceChannelProxyClient) mutate(ctx context.Context, m *InstanceChannelProxyMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&InstanceChannelProxyCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&InstanceChannelProxyUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&InstanceChannelProxyUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&InstanceChannelProxyDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown InstanceChannelProxy mutation op: %q", m.Op())
 	}
 }
 
@@ -4791,6 +4940,140 @@ func (c *RoleClient) mutate(ctx context.Context, m *RoleMutation) (Value, error)
 	}
 }
 
+// SchedulerLeaseClient is a client for the SchedulerLease schema.
+type SchedulerLeaseClient struct {
+	config
+}
+
+// NewSchedulerLeaseClient returns a client for the SchedulerLease from the given config.
+func NewSchedulerLeaseClient(c config) *SchedulerLeaseClient {
+	return &SchedulerLeaseClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `schedulerlease.Hooks(f(g(h())))`.
+func (c *SchedulerLeaseClient) Use(hooks ...Hook) {
+	c.hooks.SchedulerLease = append(c.hooks.SchedulerLease, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `schedulerlease.Intercept(f(g(h())))`.
+func (c *SchedulerLeaseClient) Intercept(interceptors ...Interceptor) {
+	c.inters.SchedulerLease = append(c.inters.SchedulerLease, interceptors...)
+}
+
+// Create returns a builder for creating a SchedulerLease entity.
+func (c *SchedulerLeaseClient) Create() *SchedulerLeaseCreate {
+	mutation := newSchedulerLeaseMutation(c.config, OpCreate)
+	return &SchedulerLeaseCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of SchedulerLease entities.
+func (c *SchedulerLeaseClient) CreateBulk(builders ...*SchedulerLeaseCreate) *SchedulerLeaseCreateBulk {
+	return &SchedulerLeaseCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *SchedulerLeaseClient) MapCreateBulk(slice any, setFunc func(*SchedulerLeaseCreate, int)) *SchedulerLeaseCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &SchedulerLeaseCreateBulk{err: fmt.Errorf("calling to SchedulerLeaseClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*SchedulerLeaseCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &SchedulerLeaseCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for SchedulerLease.
+func (c *SchedulerLeaseClient) Update() *SchedulerLeaseUpdate {
+	mutation := newSchedulerLeaseMutation(c.config, OpUpdate)
+	return &SchedulerLeaseUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *SchedulerLeaseClient) UpdateOne(_m *SchedulerLease) *SchedulerLeaseUpdateOne {
+	mutation := newSchedulerLeaseMutation(c.config, OpUpdateOne, withSchedulerLease(_m))
+	return &SchedulerLeaseUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *SchedulerLeaseClient) UpdateOneID(id int) *SchedulerLeaseUpdateOne {
+	mutation := newSchedulerLeaseMutation(c.config, OpUpdateOne, withSchedulerLeaseID(id))
+	return &SchedulerLeaseUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for SchedulerLease.
+func (c *SchedulerLeaseClient) Delete() *SchedulerLeaseDelete {
+	mutation := newSchedulerLeaseMutation(c.config, OpDelete)
+	return &SchedulerLeaseDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *SchedulerLeaseClient) DeleteOne(_m *SchedulerLease) *SchedulerLeaseDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *SchedulerLeaseClient) DeleteOneID(id int) *SchedulerLeaseDeleteOne {
+	builder := c.Delete().Where(schedulerlease.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &SchedulerLeaseDeleteOne{builder}
+}
+
+// Query returns a query builder for SchedulerLease.
+func (c *SchedulerLeaseClient) Query() *SchedulerLeaseQuery {
+	return &SchedulerLeaseQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeSchedulerLease},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a SchedulerLease entity by its id.
+func (c *SchedulerLeaseClient) Get(ctx context.Context, id int) (*SchedulerLease, error) {
+	return c.Query().Where(schedulerlease.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *SchedulerLeaseClient) GetX(ctx context.Context, id int) *SchedulerLease {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *SchedulerLeaseClient) Hooks() []Hook {
+	hooks := c.hooks.SchedulerLease
+	return append(hooks[:len(hooks):len(hooks)], schedulerlease.Hooks[:]...)
+}
+
+// Interceptors returns the client interceptors.
+func (c *SchedulerLeaseClient) Interceptors() []Interceptor {
+	return c.inters.SchedulerLease
+}
+
+func (c *SchedulerLeaseClient) mutate(ctx context.Context, m *SchedulerLeaseMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&SchedulerLeaseCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&SchedulerLeaseUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&SchedulerLeaseUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&SchedulerLeaseDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown SchedulerLease mutation op: %q", m.Op())
+	}
+}
+
 // SystemClient is a client for the System schema.
 type SystemClient struct {
 	config
@@ -6040,19 +6323,19 @@ type (
 	hooks struct {
 		APIKey, APIKeyProfileTemplate, Channel, ChannelModelPrice,
 		ChannelModelPriceVersion, ChannelOverrideTemplate, ChannelProbe, DataStorage,
-		Invitation, Model, OIDCIdentity, Plugin, PluginSchedule, PluginScheduleRun,
-		PluginStorage, PluginTableOperation, PluginTableStorage, Project, Prompt,
-		PromptProtectionRule, ProviderQuotaStatus, Request, RequestBodyChunk,
-		RequestBodyChunkRef, RequestExecution, Role, System, Thread, Trace, UsageLog,
-		User, UserProject, UserRole []ent.Hook
+		InstanceChannelProxy, Invitation, Model, OIDCIdentity, Plugin, PluginSchedule,
+		PluginScheduleRun, PluginStorage, PluginTableOperation, PluginTableStorage,
+		Project, Prompt, PromptProtectionRule, ProviderQuotaStatus, Request,
+		RequestBodyChunk, RequestBodyChunkRef, RequestExecution, Role, SchedulerLease,
+		System, Thread, Trace, UsageLog, User, UserProject, UserRole []ent.Hook
 	}
 	inters struct {
 		APIKey, APIKeyProfileTemplate, Channel, ChannelModelPrice,
 		ChannelModelPriceVersion, ChannelOverrideTemplate, ChannelProbe, DataStorage,
-		Invitation, Model, OIDCIdentity, Plugin, PluginSchedule, PluginScheduleRun,
-		PluginStorage, PluginTableOperation, PluginTableStorage, Project, Prompt,
-		PromptProtectionRule, ProviderQuotaStatus, Request, RequestBodyChunk,
-		RequestBodyChunkRef, RequestExecution, Role, System, Thread, Trace, UsageLog,
-		User, UserProject, UserRole []ent.Interceptor
+		InstanceChannelProxy, Invitation, Model, OIDCIdentity, Plugin, PluginSchedule,
+		PluginScheduleRun, PluginStorage, PluginTableOperation, PluginTableStorage,
+		Project, Prompt, PromptProtectionRule, ProviderQuotaStatus, Request,
+		RequestBodyChunk, RequestBodyChunkRef, RequestExecution, Role, SchedulerLease,
+		System, Thread, Trace, UsageLog, User, UserProject, UserRole []ent.Interceptor
 	}
 )

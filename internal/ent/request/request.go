@@ -56,6 +56,8 @@ const (
 	FieldChannelID = "channel_id"
 	// FieldExternalID holds the string denoting the external_id field in the database.
 	FieldExternalID = "external_id"
+	// FieldWriteBehindKey holds the string denoting the write_behind_key field in the database.
+	FieldWriteBehindKey = "write_behind_key"
 	// FieldStatus holds the string denoting the status field in the database.
 	FieldStatus = "status"
 	// FieldStream holds the string denoting the stream field in the database.
@@ -176,6 +178,7 @@ var Columns = []string{
 	FieldResponseChunks,
 	FieldChannelID,
 	FieldExternalID,
+	FieldWriteBehindKey,
 	FieldStatus,
 	FieldStream,
 	FieldClientIP,
@@ -221,6 +224,8 @@ var (
 	DefaultRequestBodyChunked bool
 	// ExternalIDValidator is a validator for the "external_id" field. It is called by the builders before save.
 	ExternalIDValidator func(string) error
+	// WriteBehindKeyValidator is a validator for the "write_behind_key" field. It is called by the builders before save.
+	WriteBehindKeyValidator func(string) error
 	// DefaultStream holds the default value on creation for the "stream" field.
 	DefaultStream bool
 	// DefaultClientIP holds the default value on creation for the "client_ip" field.
@@ -360,6 +365,11 @@ func ByChannelID(opts ...sql.OrderTermOption) OrderOption {
 // ByExternalID orders the results by the external_id field.
 func ByExternalID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldExternalID, opts...).ToFunc()
+}
+
+// ByWriteBehindKey orders the results by the write_behind_key field.
+func ByWriteBehindKey(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldWriteBehindKey, opts...).ToFunc()
 }
 
 // ByStatus orders the results by the status field.

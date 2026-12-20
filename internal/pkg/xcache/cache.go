@@ -72,7 +72,10 @@ func NewFromConfig[T any](cfg Config) Cache[T] {
 	}
 
 	// Build memory setter cache with separate expiration settings
-	memExpiration := defaultIfZero(cfg.Memory.Expiration, 5*time.Minute)
+	// The default is long: freshness comes from per-service reconciliation
+	// (see SystemService.startReconcileLoop) and invalidation events, not from
+	// memory expiry. A short TTL here only forces periodic remote reads.
+	memExpiration := defaultIfZero(cfg.Memory.Expiration, 30*time.Minute)
 	memCleanupInterval := defaultIfZero(cfg.Memory.CleanupInterval, 10*time.Minute)
 
 	memClient := gocache.New(memExpiration, memCleanupInterval)

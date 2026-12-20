@@ -353,7 +353,7 @@ func (h *RealtimeHandlers) limiter(ctx context.Context, config rt.Config) (*rt.A
 
 		var client redis.UniversalClient
 		var err error
-		if redisCfg.URL != "" || redisCfg.Addr != "" || len(redisCfg.Addrs) > 0 {
+		if h.cache.UsesRedis() && (redisCfg.URL != "" || redisCfg.Addr != "" || len(redisCfg.Addrs) > 0) {
 			initCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			client, err = xredis.NewClientContext(initCtx, redisCfg)
 			cancel()

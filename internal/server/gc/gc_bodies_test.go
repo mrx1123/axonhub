@@ -236,6 +236,7 @@ func setupBodyCleanupWorker(t *testing.T) (*Worker, context.Context, *ent.Client
 		SetStatus(datastorage.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
+	warmPrimaryDataStorage(t, ctx, dataStorageService)
 
 	worker := &Worker{
 		SystemService:      systemService,
@@ -576,6 +577,7 @@ func TestCleanupRequestBodies_PostgresImmutableJSON(t *testing.T) {
 		SetStatus(datastorage.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
+	warmPrimaryDataStorage(t, ctx, dataStorageService)
 
 	worker := &Worker{
 		SystemService:      systemService,

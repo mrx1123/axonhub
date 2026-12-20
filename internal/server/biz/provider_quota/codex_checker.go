@@ -61,7 +61,8 @@ type CodexResetConsumeResponse struct {
 }
 
 type CodexQuotaChecker struct {
-	httpClient *httpclient.HttpClient
+	httpClient    *httpclient.HttpClient
+	proxyResolver ChannelProxyResolver
 }
 
 const codexResetStatusAvailable = "available"
@@ -74,6 +75,9 @@ func NewCodexQuotaChecker(httpClient *httpclient.HttpClient) *CodexQuotaChecker 
 	}
 }
 
+func (c *CodexQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
+}
 func (c *CodexQuotaChecker) Reset(ctx context.Context, ch *ent.Channel) error {
 	resets, err := c.ListResets(ctx, ch)
 	if err != nil {
@@ -131,8 +135,8 @@ func (c *CodexQuotaChecker) listResetCredits(ctx context.Context, ch *ent.Channe
 		Build()
 
 	hc := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = c.httpClient.WithProxy(proxy)
 	}
 
 	resp, err := hc.Do(ctx, httpRequest)
@@ -180,8 +184,8 @@ func (c *CodexQuotaChecker) consumeResetCredit(ctx context.Context, ch *ent.Chan
 		Build()
 
 	hc := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = c.httpClient.WithProxy(proxy)
 	}
 
 	resp, err := hc.Do(ctx, httpRequest)
@@ -240,8 +244,8 @@ func (c *CodexQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (Qu
 
 	// Use proxy-configured HTTP client if available
 	hc := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = c.httpClient.WithProxy(proxy)
 	}
 
 	resp, err := hc.Do(ctx, httpRequest)

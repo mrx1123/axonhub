@@ -430,8 +430,8 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 					Error:  lo.ToPtr(fmt.Sprintf("failed to get channel: %v", err)),
 				}, nil
 			}
-			if ch.Settings != nil && ch.Settings.Proxy != nil {
-				httpClient = f.httpClient.WithProxy(ch.Settings.Proxy)
+			if proxy := f.channelService.ResolveChannelProxy(ch); proxy != nil {
+				httpClient = f.httpClient.WithProxy(proxy)
 			}
 		}
 
@@ -512,9 +512,9 @@ func (f *ModelFetcher) fetchModels(ctx context.Context, input FetchModelsInput, 
 			}
 		}
 
-		if ch.Settings != nil {
-			proxyConfig = ch.Settings.Proxy
+		proxyConfig = f.channelService.ResolveChannelProxy(ch)
 
+		if ch.Settings != nil {
 			headerOverrideOps = channelHeaderOverrideOperations(ch)
 		}
 	}

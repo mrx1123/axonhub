@@ -61,7 +61,8 @@ type ApertisSubscription struct {
 
 // ApertisQuotaChecker checks quota status for Apertis provider.
 type ApertisQuotaChecker struct {
-	httpClient *httpclient.HttpClient
+	httpClient    *httpclient.HttpClient
+	proxyResolver ChannelProxyResolver
 }
 
 const apertisAvailabilityGroup = "apertis_capacity"
@@ -74,6 +75,10 @@ func NewApertisQuotaChecker(httpClient *httpclient.HttpClient) *ApertisQuotaChec
 }
 
 // CheckQuota makes a request to the Apertis billing credits endpoint and returns normalized quota data.
+func (c *ApertisQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
+}
+
 func (c *ApertisQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
 	apiKey := strings.TrimSpace(ch.Credentials.APIKey)
 	if apiKey == "" && len(ch.Credentials.APIKeys) > 0 {
@@ -97,7 +102,11 @@ func (c *ApertisQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (
 		WithHeader("Content-Type", "application/json").
 		Build()
 
-	resp, err := c.httpClient.Do(ctx, httpRequest)
+	hc := c.httpClient
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = c.httpClient.WithProxy(proxy)
+	}
+	resp, err := hc.Do(ctx, httpRequest)
 	if err != nil {
 		return QuotaData{
 			Status:       "unknown",

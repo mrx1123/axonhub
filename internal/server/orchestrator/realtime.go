@@ -446,7 +446,9 @@ func (s *RealtimeService) Connect(ctx context.Context, target *RealtimeTarget, c
 		return nil, nil, nil, err
 	}
 	var proxy *httpclient.ProxyConfig
-	if target.Channel.Settings != nil {
+	if s.Channels != nil {
+		proxy = s.Channels.ResolveChannelProxy(target.Channel.Channel)
+	} else if target.Channel.Settings != nil {
 		proxy = target.Channel.Settings.Proxy
 	}
 	safety := ""

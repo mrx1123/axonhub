@@ -41,8 +41,9 @@ const (
 // authenticates the Ollama Web session; everything else in the paste is
 // dropped before forwarding.
 type OllamaQuotaChecker struct {
-	httpClient *httpclient.HttpClient
-	now        func() time.Time
+	httpClient    *httpclient.HttpClient
+	now           func() time.Time
+	proxyResolver ChannelProxyResolver
 }
 
 // NewOllamaQuotaChecker creates a checker with the shared HTTP client.
@@ -106,6 +107,10 @@ func (c *OllamaQuotaChecker) SupportsChannel(ch *ent.Channel) bool {
 // CheckQuota fetches and parses Ollama Cloud quota for the channel. Non-2xx
 // responses surface as errors with their status code; rejected API keys and
 // expired cookies surface as invalid credentials.
+func (c *OllamaQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
+}
+
 func (c *OllamaQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
 	apiKey := ollamaAPIKey(ch)
 	rawCookie := ollamaRawCookie(ch)
@@ -114,8 +119,8 @@ func (c *OllamaQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (Q
 	}
 
 	hc := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = c.httpClient.WithProxy(proxy)
 	}
 	// Reject HTTPS-to-HTTP redirects so neither the API key nor the session
 	// cookie is forwarded over a downgraded (cleartext) connection.

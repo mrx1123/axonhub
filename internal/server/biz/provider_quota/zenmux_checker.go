@@ -52,11 +52,16 @@ type zenmuxMonthlyQuota struct {
 }
 
 type ZenmuxQuotaChecker struct {
-	httpClient *httpclient.HttpClient
+	httpClient    *httpclient.HttpClient
+	proxyResolver ChannelProxyResolver
 }
 
 func NewZenmuxQuotaChecker(httpClient *httpclient.HttpClient) *ZenmuxQuotaChecker {
 	return &ZenmuxQuotaChecker{httpClient: httpClient}
+}
+
+func (c *ZenmuxQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
 }
 
 func (c *ZenmuxQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
@@ -72,8 +77,8 @@ func (c *ZenmuxQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (Q
 		Build()
 
 	hc := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = c.httpClient.WithProxy(proxy)
 	}
 	hc = hc.WithRejectHTTPSDowngrade()
 

@@ -34,6 +34,8 @@ const (
 	FieldDataStorageID = "data_storage_id"
 	// FieldExternalID holds the string denoting the external_id field in the database.
 	FieldExternalID = "external_id"
+	// FieldWriteBehindKey holds the string denoting the write_behind_key field in the database.
+	FieldWriteBehindKey = "write_behind_key"
 	// FieldModelID holds the string denoting the model_id field in the database.
 	FieldModelID = "model_id"
 	// FieldUpstreamModelID holds the string denoting the upstream_model_id field in the database.
@@ -125,6 +127,7 @@ var Columns = []string{
 	FieldChannelAPIKeyIndex,
 	FieldDataStorageID,
 	FieldExternalID,
+	FieldWriteBehindKey,
 	FieldModelID,
 	FieldUpstreamModelID,
 	FieldFormat,
@@ -175,6 +178,8 @@ var (
 	DefaultProjectID int
 	// ExternalIDValidator is a validator for the "external_id" field. It is called by the builders before save.
 	ExternalIDValidator func(string) error
+	// WriteBehindKeyValidator is a validator for the "write_behind_key" field. It is called by the builders before save.
+	WriteBehindKeyValidator func(string) error
 	// DefaultFormat holds the default value on creation for the "format" field.
 	DefaultFormat string
 	// ChannelAPIKeySuffixValidator is a validator for the "channel_api_key_suffix" field. It is called by the builders before save.
@@ -259,6 +264,11 @@ func ByDataStorageID(opts ...sql.OrderTermOption) OrderOption {
 // ByExternalID orders the results by the external_id field.
 func ByExternalID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldExternalID, opts...).ToFunc()
+}
+
+// ByWriteBehindKey orders the results by the write_behind_key field.
+func ByWriteBehindKey(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldWriteBehindKey, opts...).ToFunc()
 }
 
 // ByModelID orders the results by the model_id field.

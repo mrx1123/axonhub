@@ -172,6 +172,7 @@ func setupChunkBodyCleanupWorker(t *testing.T) (*Worker, context.Context, *ent.C
 	proj := client.Project.Create().SetName("chunk-body-cleanup").SaveX(ctx)
 	client.DataStorage.Create().SetName("primary").SetDescription("primary database").
 		SetPrimary(true).SetType(datastorage.TypeDatabase).SetSettings(&objects.DataStorageSettings{}).SaveX(ctx)
+	warmPrimaryDataStorage(t, ctx, dataStorageService)
 	worker := &Worker{SystemService: systemService, DataStorageService: dataStorageService, Ent: client}
 	return worker, ctx, client, proj
 }

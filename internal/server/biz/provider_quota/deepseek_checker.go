@@ -37,7 +37,8 @@ type DeepSeekBalanceResponse struct {
 // DeepSeek bills pay-as-you-go, so there is no quota window to measure: the
 // balance itself is the quota information operators need.
 type DeepSeekQuotaChecker struct {
-	httpClient *httpclient.HttpClient
+	httpClient    *httpclient.HttpClient
+	proxyResolver ChannelProxyResolver
 }
 
 // NewDeepSeekQuotaChecker creates a DeepSeek balance checker.
@@ -48,10 +49,14 @@ func NewDeepSeekQuotaChecker(httpClient *httpclient.HttpClient) *DeepSeekQuotaCh
 // CheckQuota reads the balance of every configured API-key account through the
 // shared per-key collector. A funded account keeps the channel available, while
 // one empty or failing account cannot exhaust it.
+func (c *DeepSeekQuotaChecker) SetChannelProxyResolver(resolver ChannelProxyResolver) {
+	c.proxyResolver = resolver
+}
+
 func (c *DeepSeekQuotaChecker) CheckQuota(ctx context.Context, ch *ent.Channel) (QuotaData, error) {
 	hc := c.httpClient
-	if ch.Settings != nil && ch.Settings.Proxy != nil {
-		hc = c.httpClient.WithProxy(ch.Settings.Proxy)
+	if proxy := resolveProxy(ch, c.proxyResolver); proxy != nil {
+		hc = c.httpClient.WithProxy(proxy)
 	}
 
 	balanceURL := buildDeepSeekBalanceURL(ch.BaseURL)

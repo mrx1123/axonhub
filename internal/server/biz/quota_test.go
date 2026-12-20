@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,19 @@ import (
 	"github.com/looplj/axonhub/internal/ent/usagelog"
 	"github.com/looplj/axonhub/internal/objects"
 )
+
+func requireQuotaDeniedEventually(t *testing.T, svc *QuotaService, ctx context.Context, apiKeyID int, quota *objects.APIKeyQuota, message string) {
+	t.Helper()
+	// The first cold check is allowed fail-open and warms the background quota
+	// cache; repeated reads must observe the computed denial.
+	require.Eventually(t, func() bool {
+		res, err := svc.CheckAPIKeyQuota(ctx, apiKeyID, quota)
+		if err != nil {
+			return false
+		}
+		return !res.Allowed && res.Message != "" && strings.Contains(res.Message, message)
+	}, 2*time.Second, 10*time.Millisecond)
+}
 
 func TestQuotaService_AllTime_RequestCountExceeded(t *testing.T) {
 	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
@@ -87,10 +101,7 @@ func TestQuotaService_AllTime_RequestCountExceeded(t *testing.T) {
 		},
 	}
 
-	res, err := svc.CheckAPIKeyQuota(ctx, apiKeyID, quota)
-	require.NoError(t, err)
-	require.False(t, res.Allowed)
-	require.Contains(t, res.Message, "requests quota exceeded")
+	requireQuotaDeniedEventually(t, svc, ctx, apiKeyID, quota, "requests quota exceeded")
 }
 
 func TestQuotaService_PastDuration_TotalTokensExceeded(t *testing.T) {
@@ -177,10 +188,7 @@ func TestQuotaService_PastDuration_TotalTokensExceeded(t *testing.T) {
 		},
 	}
 
-	res, err := svc.CheckAPIKeyQuota(ctx, apiKeyID, quota)
-	require.NoError(t, err)
-	require.False(t, res.Allowed)
-	require.Contains(t, res.Message, "total_tokens quota exceeded")
+	requireQuotaDeniedEventually(t, svc, ctx, apiKeyID, quota, "total_tokens quota exceeded")
 }
 
 func TestQuotaService_PastDurationMinute_RequestCountExceeded(t *testing.T) {
@@ -234,10 +242,7 @@ func TestQuotaService_PastDurationMinute_RequestCountExceeded(t *testing.T) {
 		},
 	}
 
-	res, err := svc.CheckAPIKeyQuota(ctx, apiKeyID, quota)
-	require.NoError(t, err)
-	require.False(t, res.Allowed)
-	require.Contains(t, res.Message, "requests quota exceeded")
+	requireQuotaDeniedEventually(t, svc, ctx, apiKeyID, quota, "requests quota exceeded")
 }
 
 func TestQuotaService_PastDurationMinute_IncludesUsageAtWindowEnd(t *testing.T) {
@@ -480,8 +485,5 @@ func TestQuotaService_CalendarDay_CostExceeded(t *testing.T) {
 		},
 	}
 
-	res, err := svc.CheckAPIKeyQuota(ctx, apiKeyID, quota)
-	require.NoError(t, err)
-	require.False(t, res.Allowed)
-	require.Contains(t, res.Message, "cost quota exceeded")
+	requireQuotaDeniedEventually(t, svc, ctx, apiKeyID, quota, "cost quota exceeded")
 }

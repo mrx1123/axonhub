@@ -114,13 +114,13 @@ func TestRequestContentHandlers_DownloadRequestContent(t *testing.T) {
 			url.PathEscape(requestIDStr),
 		)
 
-		req := httptest.NewRequest(http.MethodGet, path, nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		if w.Code != http.StatusOK {
-			t.Fatalf("unexpected status=%d body=%s", w.Code, w.Body.String())
-		}
+		var w *httptest.ResponseRecorder
+		require.Eventually(t, func() bool {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			w = httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			return w.Code == http.StatusOK
+		}, 2*time.Second, 10*time.Millisecond, "a cold data-storage miss warms asynchronously")
 
 		require.Equal(t, http.StatusOK, w.Code)
 		require.Equal(t, "video-content", w.Body.String())

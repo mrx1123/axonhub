@@ -47,6 +47,7 @@ func TestRequestService_UpdateRequestCompletedWithAudio_ExternalStorage(t *testi
 		SetStatus(datastorage.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
+	dataStorageService.cacheDataStorage(ctx, ds)
 
 	reqRow, err := client.Request.Create().
 		SetModelID("tts-1").

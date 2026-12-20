@@ -58,22 +58,6 @@ func setupAdminGraphqlAuth(t *testing.T) adminGraphqlAuthFixture {
 		Save(ctx)
 	require.NoError(t, err)
 
-	mustKey := func(name string, keyType apikey.Type) string {
-		value, err := biz.GenerateAPIKey("ah")
-		require.NoError(t, err)
-
-		client.APIKey.Create().
-			SetName(name).
-			SetKey(value).
-			SetUserID(owner.ID).
-			SetProjectID(proj.ID).
-			SetType(keyType).
-			SetStatus(apikey.StatusEnabled).
-			SaveX(ctx)
-
-		return value
-	}
-
 	cacheCfg := xcache.Config{Mode: xcache.ModeMemory}
 	projectSvc := &biz.ProjectService{
 		ProjectCache: xcache.NewFromConfig[xcache.Entry[ent.Project]](cacheCfg),
@@ -92,6 +76,23 @@ func setupAdminGraphqlAuth(t *testing.T) adminGraphqlAuthFixture {
 	})
 
 	require.NoError(t, systemSvc.SetSecretKey(ctx, adminGraphqlTestSecret))
+
+	mustKey := func(name string, keyType apikey.Type) string {
+		value, err := biz.GenerateAPIKey("ah")
+		require.NoError(t, err)
+
+		created := client.APIKey.Create().
+			SetName(name).
+			SetKey(value).
+			SetUserID(owner.ID).
+			SetProjectID(proj.ID).
+			SetType(keyType).
+			SetStatus(apikey.StatusEnabled).
+			SaveX(ctx)
+		apiKeySvc.CacheAPIKey(created)
+
+		return value
+	}
 
 	jwt, err := authSvc.GenerateJWTToken(ctx, owner)
 	require.NoError(t, err)

@@ -858,6 +858,16 @@ func (r *mutationResolver) UnretainThread(ctx context.Context, id objects.GUID) 
 	return true, nil
 }
 
+// SaveInstanceChannelProxy is the resolver for the saveInstanceChannelProxy field.
+func (r *mutationResolver) SaveInstanceChannelProxy(ctx context.Context, input biz.SaveInstanceChannelProxyInput) (*biz.InstanceChannelProxyView, error) {
+	return r.channelService.SaveInstanceChannelProxy(ctx, input)
+}
+
+// DeleteInstanceChannelProxy is the resolver for the deleteInstanceChannelProxy field.
+func (r *mutationResolver) DeleteInstanceChannelProxy(ctx context.Context, channelID objects.GUID, expectedVersion *int) (bool, error) {
+	return r.channelService.DeleteInstanceChannelProxy(ctx, channelID.ID, expectedVersion)
+}
+
 // AllChannelSummarys is the resolver for the allChannelSummarys field.
 func (r *queryResolver) AllChannelSummarys(ctx context.Context, includeArchived *bool) ([]*ent.Channel, error) {
 	statusFilter := []channel.Status{channel.StatusEnabled, channel.StatusDisabled}
@@ -1029,6 +1039,22 @@ func (r *queryResolver) APIKeyQuotaUsages(ctx context.Context, apiKeyID objects.
 	}
 
 	return result, nil
+}
+
+// InstanceInfo is the resolver for the instanceInfo field.
+func (r *queryResolver) InstanceInfo(ctx context.Context) (*biz.InstanceInfo, error) {
+	if err := authz.RequireScope(ctx, scopes.ScopeReadChannels); err != nil {
+		return nil, err
+	}
+
+	info := r.channelService.GetInstanceInfo()
+
+	return &info, nil
+}
+
+// InstanceChannelProxy is the resolver for the instanceChannelProxy field.
+func (r *queryResolver) InstanceChannelProxy(ctx context.Context, channelID objects.GUID) (*biz.InstanceChannelProxyView, error) {
+	return r.channelService.GetInstanceChannelProxy(ctx, channelID.ID)
 }
 
 // ID is the resolver for the id field.

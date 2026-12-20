@@ -3,19 +3,28 @@ package watcher
 import "errors"
 
 type WatcherFromConfigOptions struct {
-	RedisChannel string
-	Buffer       int
+	Channel string
+	Buffer  int
 }
 
 func NewWatcherFromConfig[T any](cfg Config, opts WatcherFromConfigOptions) (Notifier[T], error) {
 	switch cfg.Mode {
 	case ModeRedis:
-		if opts.RedisChannel == "" {
-			return nil, errors.New("watcher: redis channel is required for redis/two-level mode")
+		if opts.Channel == "" {
+			return nil, errors.New("watcher: channel is required for redis/two-level mode")
 		}
 
 		return NewRedisWatcherFromConfig[T](cfg.Redis, RedisWatcherOptions{
-			Channel: opts.RedisChannel,
+			Channel: opts.Channel,
+			Buffer:  opts.Buffer,
+		})
+	case ModePostgres:
+		if opts.Channel == "" {
+			return nil, errors.New("watcher: channel is required for postgres mode")
+		}
+
+		return NewPostgresWatcherFromConfig[T](cfg.Postgres, PostgresWatcherOptions{
+			Channel: opts.Channel,
 			Buffer:  opts.Buffer,
 		})
 	default:

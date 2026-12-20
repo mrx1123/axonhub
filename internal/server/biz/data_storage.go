@@ -22,6 +22,7 @@ import (
 	"github.com/studio-b12/gowebdav"
 	"go.uber.org/fx"
 	"golang.org/x/oauth2/google"
+	"golang.org/x/sync/singleflight"
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	awscredentials "github.com/aws/aws-sdk-go-v2/credentials"
@@ -53,6 +54,10 @@ type DataStorageService struct {
 	objectStoreCache map[int]ObjectStore
 	fsCacheMu        sync.RWMutex
 	latestUpdate     time.Time
+
+	staleMu   sync.RWMutex
+	stale     map[string]ent.DataStorage
+	refreshSF singleflight.Group
 }
 
 // DataStorageServiceParams holds the dependencies for DataStorageService.
@@ -82,10 +87,11 @@ func NewDataStorageService(params DataStorageServiceParams) *DataStorageService 
 
 func (s *DataStorageService) RegisterScheduledTasks(ctx context.Context, sched *scheduler.Scheduler) error {
 	return sched.Register(ctx, scheduler.TaskSpec{
-		Name:        "datastorage-fs-reload",
-		Description: "Refresh data storage filesystem cache every minute",
-		CronExpr:    "*/1 * * * *",
-		Timezone:    "UTC",
+		Name:           "datastorage-fs-reload",
+		Description:    "Refresh data storage filesystem cache every minute",
+		RunOnFollowers: true,
+		CronExpr:       "*/1 * * * *",
+		Timezone:       "UTC",
 	}, s.reloadFileSystemsPeriodically)
 }
 
@@ -118,6 +124,16 @@ func (s *DataStorageService) refreshFileSystems(ctx context.Context) error {
 	newCache := make(map[int]afero.Fs, len(storages))
 
 	for _, ds := range storages {
+		// Keep the row cache warm alongside the filesystem cache so request
+		// finalization does not pay a cold chain read after a restart. The
+		// refresh only runs when rows changed, so this is not a write loop.
+		_ = s.Cache.Set(ctx, fmt.Sprintf("datastorage:%d", ds.ID), *ds, xcache.WithExpiration(30*time.Minute))
+		s.rememberStaleDataStorage(fmt.Sprintf("datastorage:%d", ds.ID), *ds)
+		if ds.Primary {
+			_ = s.Cache.Set(ctx, "datastorage:primary", *ds, xcache.WithExpiration(30*time.Minute))
+			s.rememberStaleDataStorage("datastorage:primary", *ds)
+		}
+
 		if ds.Type == datastorage.TypeDatabase {
 			continue
 		}
@@ -221,8 +237,10 @@ func (s *DataStorageService) CreateDataStorage(ctx context.Context, input *ent.C
 		return nil, fmt.Errorf("failed to create data storage: %w", err)
 	}
 
-	// Clear caches so subsequent reads observe the latest data.
-	_ = s.InvalidateAllDataStorageCache(ctx)
+	// Publish the new row locally and keep existing storage entries warm; the
+	// periodic refresh reconciles peers. The filesystem cache has no entry for
+	// the new ID yet.
+	s.cacheDataStorage(ctx, dataStorage)
 	_ = s.InvalidateFsCache(dataStorage.ID)
 
 	return dataStorage, nil
@@ -275,12 +293,16 @@ func (s *DataStorageService) UpdateDataStorage(ctx context.Context, id int, inpu
 		return nil, fmt.Errorf("failed to update data storage: %w", err)
 	}
 
-	_ = s.InvalidateDataStorageCache(ctx, dataStorage.ID)
-
-	_ = s.InvalidateFsCache(dataStorage.ID)
-	if dataStorage.Primary {
+	// UpdateDataStorageInput cannot change Primary today. If a future input
+	// adds that capability, clear the old primary entry before publishing the
+	// updated row so promotion/demotion cannot leave datastorage:primary stale.
+	if existing.Primary != dataStorage.Primary {
 		_ = s.InvalidatePrimaryDataStorageCache(ctx)
 	}
+
+	s.cacheDataStorage(ctx, dataStorage)
+
+	_ = s.InvalidateFsCache(dataStorage.ID)
 
 	return dataStorage, nil
 }
@@ -289,47 +311,129 @@ func (s *DataStorageService) UpdateDataStorage(ctx context.Context, id int, inpu
 func (s *DataStorageService) GetDataStorageByID(ctx context.Context, id int) (*ent.DataStorage, error) {
 	cacheKey := fmt.Sprintf("datastorage:%d", id)
 
-	// Try to get from cache first
-	if cached, err := s.Cache.Get(ctx, cacheKey); err == nil {
-		return &cached, nil
-	}
+	return s.getCachedDataStorage(ctx, cacheKey, func(loadCtx context.Context) (*ent.DataStorage, error) {
+		ds, err := ent.FromContext(loadCtx).DataStorage.Get(loadCtx, id)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get data storage by ID %d: %w", id, err)
+		}
 
-	ds, err := ent.FromContext(ctx).DataStorage.Get(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get data storage by ID %d: %w", id, err)
-	}
-
-	// Cache the result for 30 minutes
-	if err := s.Cache.Set(ctx, cacheKey, *ds, xcache.WithExpiration(30*time.Minute)); err != nil {
-		// Log cache error but don't fail the request
-		// Could add logging here if needed
-	}
-
-	return ds, nil
+		return ds, nil
+	}, fmt.Errorf("failed to get data storage by ID %d: %w", id, &ent.NotFoundError{}))
 }
 
 // GetPrimaryDataStorage returns the primary data storage.
 func (s *DataStorageService) GetPrimaryDataStorage(ctx context.Context) (*ent.DataStorage, error) {
-	cacheKey := "datastorage:primary"
+	return s.getCachedDataStorage(ctx, "datastorage:primary", func(loadCtx context.Context) (*ent.DataStorage, error) {
+		ds, err := ent.FromContext(loadCtx).DataStorage.Query().
+			Where(datastorage.Primary(true)).
+			First(loadCtx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get primary data storage: %w", err)
+		}
 
-	// Try to get from cache first
+		return ds, nil
+	}, fmt.Errorf("failed to get primary data storage: %w", &ent.NotFoundError{}))
+}
+
+// getCachedDataStorage serves a stale value while refreshing it in the
+// background. A cold miss on a cache-enabled service also triggers a
+// background fill and returns immediately with coldMissErr, so a request never
+// waits for the remote database for either a missing or an expired key.
+// The noop cache mode (explicitly uncached) keeps synchronous reads.
+func (s *DataStorageService) getCachedDataStorage(ctx context.Context, cacheKey string, load func(context.Context) (*ent.DataStorage, error), coldMissErr error) (*ent.DataStorage, error) {
 	if cached, err := s.Cache.Get(ctx, cacheKey); err == nil {
+		s.rememberStaleDataStorage(cacheKey, cached)
+
 		return &cached, nil
 	}
 
-	ds, err := ent.FromContext(ctx).DataStorage.Query().
-		Where(datastorage.Primary(true)).
-		First(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get primary data storage: %w", err)
+	if stale, ok := s.staleDataStorage(cacheKey); ok {
+		s.refreshDataStorageAsync(ctx, cacheKey, load)
+
+		return &stale, nil
 	}
 
-	// Cache the result for 30 minutes
-	if err := s.Cache.Set(ctx, cacheKey, *ds, xcache.WithExpiration(30*time.Minute)); err != nil {
-		// Log cache error but don't fail the request
+	if s.Cache.GetType() != "noop" {
+		s.refreshDataStorageAsync(ctx, cacheKey, load)
+		return nil, coldMissErr
 	}
+
+	ds, err := load(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	_ = s.Cache.Set(ctx, cacheKey, *ds, xcache.WithExpiration(30*time.Minute))
+	s.rememberStaleDataStorage(cacheKey, *ds)
 
 	return ds, nil
+}
+
+func (s *DataStorageService) staleDataStorage(cacheKey string) (ent.DataStorage, bool) {
+	if s.Cache.GetType() == "noop" {
+		return ent.DataStorage{}, false
+	}
+
+	s.staleMu.RLock()
+	defer s.staleMu.RUnlock()
+
+	ds, ok := s.stale[cacheKey]
+
+	return ds, ok
+}
+
+func (s *DataStorageService) cacheDataStorage(ctx context.Context, ds *ent.DataStorage) {
+	if ds == nil {
+		return
+	}
+
+	cacheKey := fmt.Sprintf("datastorage:%d", ds.ID)
+	_ = s.Cache.Set(ctx, cacheKey, *ds, xcache.WithExpiration(30*time.Minute))
+	s.rememberStaleDataStorage(cacheKey, *ds)
+
+	if ds.Primary {
+		_ = s.Cache.Set(ctx, "datastorage:primary", *ds, xcache.WithExpiration(30*time.Minute))
+		s.rememberStaleDataStorage("datastorage:primary", *ds)
+	}
+}
+
+func (s *DataStorageService) rememberStaleDataStorage(cacheKey string, ds ent.DataStorage) {
+	if s.Cache.GetType() == "noop" {
+		return
+	}
+
+	s.staleMu.Lock()
+	if s.stale == nil {
+		s.stale = make(map[string]ent.DataStorage)
+	}
+	s.stale[cacheKey] = ds
+	s.staleMu.Unlock()
+}
+
+func (s *DataStorageService) forgetStaleDataStorage(cacheKey string) {
+	s.staleMu.Lock()
+	delete(s.stale, cacheKey)
+	s.staleMu.Unlock()
+}
+
+func (s *DataStorageService) refreshDataStorageAsync(ctx context.Context, cacheKey string, load func(context.Context) (*ent.DataStorage, error)) {
+	s.refreshSF.DoChan(cacheKey, func() (any, error) {
+		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+
+		ds, err := load(refreshCtx)
+		if err != nil {
+			log.Warn(refreshCtx, "data storage cache background refresh failed",
+				log.String("cache_key", cacheKey), log.Cause(err))
+
+			return nil, nil
+		}
+
+		_ = s.Cache.Set(refreshCtx, cacheKey, *ds, xcache.WithExpiration(30*time.Minute))
+		s.rememberStaleDataStorage(cacheKey, *ds)
+
+		return nil, nil
+	})
 }
 
 // GetDefaultDataStorage returns the default data storage configured in system settings.
@@ -363,11 +467,15 @@ func (s *DataStorageService) GetDefaultDataStorage(ctx context.Context) (*ent.Da
 // InvalidateDataStorageCache invalidates the cache for a specific data storage.
 func (s *DataStorageService) InvalidateDataStorageCache(ctx context.Context, id int) error {
 	cacheKey := fmt.Sprintf("datastorage:%d", id)
+	s.forgetStaleDataStorage(cacheKey)
+
 	return s.Cache.Delete(ctx, cacheKey)
 }
 
 // InvalidatePrimaryDataStorageCache invalidates the primary data storage cache.
 func (s *DataStorageService) InvalidatePrimaryDataStorageCache(ctx context.Context) error {
+	s.forgetStaleDataStorage("datastorage:primary")
+
 	return s.Cache.Delete(ctx, "datastorage:primary")
 }
 
@@ -380,6 +488,10 @@ func (s *DataStorageService) InvalidateAllDataStorageCache(ctx context.Context) 
 	s.fsCacheMu.Unlock()
 
 	s.latestUpdate = time.Time{}
+
+	s.staleMu.Lock()
+	s.stale = make(map[string]ent.DataStorage)
+	s.staleMu.Unlock()
 
 	return s.Cache.Clear(ctx)
 }

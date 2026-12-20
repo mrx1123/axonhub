@@ -19,6 +19,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/channeloverridetemplate"
 	"github.com/looplj/axonhub/internal/ent/channelprobe"
 	"github.com/looplj/axonhub/internal/ent/datastorage"
+	"github.com/looplj/axonhub/internal/ent/instancechannelproxy"
 	"github.com/looplj/axonhub/internal/ent/invitation"
 	"github.com/looplj/axonhub/internal/ent/model"
 	"github.com/looplj/axonhub/internal/ent/oidcidentity"
@@ -38,6 +39,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/requestbodychunkref"
 	"github.com/looplj/axonhub/internal/ent/requestexecution"
 	"github.com/looplj/axonhub/internal/ent/role"
+	"github.com/looplj/axonhub/internal/ent/schedulerlease"
 	"github.com/looplj/axonhub/internal/ent/system"
 	"github.com/looplj/axonhub/internal/ent/thread"
 	"github.com/looplj/axonhub/internal/ent/trace"
@@ -46,6 +48,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/userproject"
 	"github.com/looplj/axonhub/internal/ent/userrole"
 	"github.com/looplj/axonhub/internal/objects"
+	"github.com/looplj/axonhub/llm/httpclient"
 )
 
 const (
@@ -65,6 +68,7 @@ const (
 	TypeChannelOverrideTemplate  = "ChannelOverrideTemplate"
 	TypeChannelProbe             = "ChannelProbe"
 	TypeDataStorage              = "DataStorage"
+	TypeInstanceChannelProxy     = "InstanceChannelProxy"
 	TypeInvitation               = "Invitation"
 	TypeModel                    = "Model"
 	TypeOIDCIdentity             = "OIDCIdentity"
@@ -83,6 +87,7 @@ const (
 	TypeRequestBodyChunkRef      = "RequestBodyChunkRef"
 	TypeRequestExecution         = "RequestExecution"
 	TypeRole                     = "Role"
+	TypeSchedulerLease           = "SchedulerLease"
 	TypeSystem                   = "System"
 	TypeThread                   = "Thread"
 	TypeTrace                    = "Trace"
@@ -9099,6 +9104,747 @@ func (m *DataStorageMutation) ResetEdge(name string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown DataStorage edge %s", name)
+}
+
+// InstanceChannelProxyMutation represents an operation that mutates the InstanceChannelProxy nodes in the graph.
+type InstanceChannelProxyMutation struct {
+	config
+	op            Op
+	typ           string
+	id            *int
+	created_at    *time.Time
+	updated_at    *time.Time
+	instance_id   *string
+	channel_id    *int
+	addchannel_id *int
+	proxy         **httpclient.ProxyConfig
+	version       *int
+	addversion    *int
+	updated_by    *string
+	clearedFields map[string]struct{}
+	done          bool
+	oldValue      func(context.Context) (*InstanceChannelProxy, error)
+	predicates    []predicate.InstanceChannelProxy
+}
+
+var _ ent.Mutation = (*InstanceChannelProxyMutation)(nil)
+
+// instancechannelproxyOption allows management of the mutation configuration using functional options.
+type instancechannelproxyOption func(*InstanceChannelProxyMutation)
+
+// newInstanceChannelProxyMutation creates new mutation for the InstanceChannelProxy entity.
+func newInstanceChannelProxyMutation(c config, op Op, opts ...instancechannelproxyOption) *InstanceChannelProxyMutation {
+	m := &InstanceChannelProxyMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeInstanceChannelProxy,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withInstanceChannelProxyID sets the ID field of the mutation.
+func withInstanceChannelProxyID(id int) instancechannelproxyOption {
+	return func(m *InstanceChannelProxyMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *InstanceChannelProxy
+		)
+		m.oldValue = func(ctx context.Context) (*InstanceChannelProxy, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().InstanceChannelProxy.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withInstanceChannelProxy sets the old InstanceChannelProxy of the mutation.
+func withInstanceChannelProxy(node *InstanceChannelProxy) instancechannelproxyOption {
+	return func(m *InstanceChannelProxyMutation) {
+		m.oldValue = func(context.Context) (*InstanceChannelProxy, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m InstanceChannelProxyMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m InstanceChannelProxyMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *InstanceChannelProxyMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *InstanceChannelProxyMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().InstanceChannelProxy.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *InstanceChannelProxyMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *InstanceChannelProxyMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the InstanceChannelProxy entity.
+// If the InstanceChannelProxy object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *InstanceChannelProxyMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *InstanceChannelProxyMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (m *InstanceChannelProxyMutation) SetUpdatedAt(t time.Time) {
+	m.updated_at = &t
+}
+
+// UpdatedAt returns the value of the "updated_at" field in the mutation.
+func (m *InstanceChannelProxyMutation) UpdatedAt() (r time.Time, exists bool) {
+	v := m.updated_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedAt returns the old "updated_at" field's value of the InstanceChannelProxy entity.
+// If the InstanceChannelProxy object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *InstanceChannelProxyMutation) OldUpdatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedAt: %w", err)
+	}
+	return oldValue.UpdatedAt, nil
+}
+
+// ResetUpdatedAt resets all changes to the "updated_at" field.
+func (m *InstanceChannelProxyMutation) ResetUpdatedAt() {
+	m.updated_at = nil
+}
+
+// SetInstanceID sets the "instance_id" field.
+func (m *InstanceChannelProxyMutation) SetInstanceID(s string) {
+	m.instance_id = &s
+}
+
+// InstanceID returns the value of the "instance_id" field in the mutation.
+func (m *InstanceChannelProxyMutation) InstanceID() (r string, exists bool) {
+	v := m.instance_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldInstanceID returns the old "instance_id" field's value of the InstanceChannelProxy entity.
+// If the InstanceChannelProxy object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *InstanceChannelProxyMutation) OldInstanceID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldInstanceID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldInstanceID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldInstanceID: %w", err)
+	}
+	return oldValue.InstanceID, nil
+}
+
+// ResetInstanceID resets all changes to the "instance_id" field.
+func (m *InstanceChannelProxyMutation) ResetInstanceID() {
+	m.instance_id = nil
+}
+
+// SetChannelID sets the "channel_id" field.
+func (m *InstanceChannelProxyMutation) SetChannelID(i int) {
+	m.channel_id = &i
+	m.addchannel_id = nil
+}
+
+// ChannelID returns the value of the "channel_id" field in the mutation.
+func (m *InstanceChannelProxyMutation) ChannelID() (r int, exists bool) {
+	v := m.channel_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldChannelID returns the old "channel_id" field's value of the InstanceChannelProxy entity.
+// If the InstanceChannelProxy object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *InstanceChannelProxyMutation) OldChannelID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldChannelID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldChannelID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldChannelID: %w", err)
+	}
+	return oldValue.ChannelID, nil
+}
+
+// AddChannelID adds i to the "channel_id" field.
+func (m *InstanceChannelProxyMutation) AddChannelID(i int) {
+	if m.addchannel_id != nil {
+		*m.addchannel_id += i
+	} else {
+		m.addchannel_id = &i
+	}
+}
+
+// AddedChannelID returns the value that was added to the "channel_id" field in this mutation.
+func (m *InstanceChannelProxyMutation) AddedChannelID() (r int, exists bool) {
+	v := m.addchannel_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetChannelID resets all changes to the "channel_id" field.
+func (m *InstanceChannelProxyMutation) ResetChannelID() {
+	m.channel_id = nil
+	m.addchannel_id = nil
+}
+
+// SetProxy sets the "proxy" field.
+func (m *InstanceChannelProxyMutation) SetProxy(hc *httpclient.ProxyConfig) {
+	m.proxy = &hc
+}
+
+// Proxy returns the value of the "proxy" field in the mutation.
+func (m *InstanceChannelProxyMutation) Proxy() (r *httpclient.ProxyConfig, exists bool) {
+	v := m.proxy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldProxy returns the old "proxy" field's value of the InstanceChannelProxy entity.
+// If the InstanceChannelProxy object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *InstanceChannelProxyMutation) OldProxy(ctx context.Context) (v *httpclient.ProxyConfig, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldProxy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldProxy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldProxy: %w", err)
+	}
+	return oldValue.Proxy, nil
+}
+
+// ResetProxy resets all changes to the "proxy" field.
+func (m *InstanceChannelProxyMutation) ResetProxy() {
+	m.proxy = nil
+}
+
+// SetVersion sets the "version" field.
+func (m *InstanceChannelProxyMutation) SetVersion(i int) {
+	m.version = &i
+	m.addversion = nil
+}
+
+// Version returns the value of the "version" field in the mutation.
+func (m *InstanceChannelProxyMutation) Version() (r int, exists bool) {
+	v := m.version
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldVersion returns the old "version" field's value of the InstanceChannelProxy entity.
+// If the InstanceChannelProxy object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *InstanceChannelProxyMutation) OldVersion(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldVersion is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldVersion requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldVersion: %w", err)
+	}
+	return oldValue.Version, nil
+}
+
+// AddVersion adds i to the "version" field.
+func (m *InstanceChannelProxyMutation) AddVersion(i int) {
+	if m.addversion != nil {
+		*m.addversion += i
+	} else {
+		m.addversion = &i
+	}
+}
+
+// AddedVersion returns the value that was added to the "version" field in this mutation.
+func (m *InstanceChannelProxyMutation) AddedVersion() (r int, exists bool) {
+	v := m.addversion
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetVersion resets all changes to the "version" field.
+func (m *InstanceChannelProxyMutation) ResetVersion() {
+	m.version = nil
+	m.addversion = nil
+}
+
+// SetUpdatedBy sets the "updated_by" field.
+func (m *InstanceChannelProxyMutation) SetUpdatedBy(s string) {
+	m.updated_by = &s
+}
+
+// UpdatedBy returns the value of the "updated_by" field in the mutation.
+func (m *InstanceChannelProxyMutation) UpdatedBy() (r string, exists bool) {
+	v := m.updated_by
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedBy returns the old "updated_by" field's value of the InstanceChannelProxy entity.
+// If the InstanceChannelProxy object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *InstanceChannelProxyMutation) OldUpdatedBy(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedBy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedBy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedBy: %w", err)
+	}
+	return oldValue.UpdatedBy, nil
+}
+
+// ClearUpdatedBy clears the value of the "updated_by" field.
+func (m *InstanceChannelProxyMutation) ClearUpdatedBy() {
+	m.updated_by = nil
+	m.clearedFields[instancechannelproxy.FieldUpdatedBy] = struct{}{}
+}
+
+// UpdatedByCleared returns if the "updated_by" field was cleared in this mutation.
+func (m *InstanceChannelProxyMutation) UpdatedByCleared() bool {
+	_, ok := m.clearedFields[instancechannelproxy.FieldUpdatedBy]
+	return ok
+}
+
+// ResetUpdatedBy resets all changes to the "updated_by" field.
+func (m *InstanceChannelProxyMutation) ResetUpdatedBy() {
+	m.updated_by = nil
+	delete(m.clearedFields, instancechannelproxy.FieldUpdatedBy)
+}
+
+// Where appends a list predicates to the InstanceChannelProxyMutation builder.
+func (m *InstanceChannelProxyMutation) Where(ps ...predicate.InstanceChannelProxy) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the InstanceChannelProxyMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *InstanceChannelProxyMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.InstanceChannelProxy, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *InstanceChannelProxyMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *InstanceChannelProxyMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (InstanceChannelProxy).
+func (m *InstanceChannelProxyMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *InstanceChannelProxyMutation) Fields() []string {
+	fields := make([]string, 0, 7)
+	if m.created_at != nil {
+		fields = append(fields, instancechannelproxy.FieldCreatedAt)
+	}
+	if m.updated_at != nil {
+		fields = append(fields, instancechannelproxy.FieldUpdatedAt)
+	}
+	if m.instance_id != nil {
+		fields = append(fields, instancechannelproxy.FieldInstanceID)
+	}
+	if m.channel_id != nil {
+		fields = append(fields, instancechannelproxy.FieldChannelID)
+	}
+	if m.proxy != nil {
+		fields = append(fields, instancechannelproxy.FieldProxy)
+	}
+	if m.version != nil {
+		fields = append(fields, instancechannelproxy.FieldVersion)
+	}
+	if m.updated_by != nil {
+		fields = append(fields, instancechannelproxy.FieldUpdatedBy)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *InstanceChannelProxyMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case instancechannelproxy.FieldCreatedAt:
+		return m.CreatedAt()
+	case instancechannelproxy.FieldUpdatedAt:
+		return m.UpdatedAt()
+	case instancechannelproxy.FieldInstanceID:
+		return m.InstanceID()
+	case instancechannelproxy.FieldChannelID:
+		return m.ChannelID()
+	case instancechannelproxy.FieldProxy:
+		return m.Proxy()
+	case instancechannelproxy.FieldVersion:
+		return m.Version()
+	case instancechannelproxy.FieldUpdatedBy:
+		return m.UpdatedBy()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *InstanceChannelProxyMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case instancechannelproxy.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case instancechannelproxy.FieldUpdatedAt:
+		return m.OldUpdatedAt(ctx)
+	case instancechannelproxy.FieldInstanceID:
+		return m.OldInstanceID(ctx)
+	case instancechannelproxy.FieldChannelID:
+		return m.OldChannelID(ctx)
+	case instancechannelproxy.FieldProxy:
+		return m.OldProxy(ctx)
+	case instancechannelproxy.FieldVersion:
+		return m.OldVersion(ctx)
+	case instancechannelproxy.FieldUpdatedBy:
+		return m.OldUpdatedBy(ctx)
+	}
+	return nil, fmt.Errorf("unknown InstanceChannelProxy field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *InstanceChannelProxyMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case instancechannelproxy.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case instancechannelproxy.FieldUpdatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedAt(v)
+		return nil
+	case instancechannelproxy.FieldInstanceID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetInstanceID(v)
+		return nil
+	case instancechannelproxy.FieldChannelID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetChannelID(v)
+		return nil
+	case instancechannelproxy.FieldProxy:
+		v, ok := value.(*httpclient.ProxyConfig)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetProxy(v)
+		return nil
+	case instancechannelproxy.FieldVersion:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetVersion(v)
+		return nil
+	case instancechannelproxy.FieldUpdatedBy:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedBy(v)
+		return nil
+	}
+	return fmt.Errorf("unknown InstanceChannelProxy field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *InstanceChannelProxyMutation) AddedFields() []string {
+	var fields []string
+	if m.addchannel_id != nil {
+		fields = append(fields, instancechannelproxy.FieldChannelID)
+	}
+	if m.addversion != nil {
+		fields = append(fields, instancechannelproxy.FieldVersion)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *InstanceChannelProxyMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case instancechannelproxy.FieldChannelID:
+		return m.AddedChannelID()
+	case instancechannelproxy.FieldVersion:
+		return m.AddedVersion()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *InstanceChannelProxyMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case instancechannelproxy.FieldChannelID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddChannelID(v)
+		return nil
+	case instancechannelproxy.FieldVersion:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddVersion(v)
+		return nil
+	}
+	return fmt.Errorf("unknown InstanceChannelProxy numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *InstanceChannelProxyMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(instancechannelproxy.FieldUpdatedBy) {
+		fields = append(fields, instancechannelproxy.FieldUpdatedBy)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *InstanceChannelProxyMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *InstanceChannelProxyMutation) ClearField(name string) error {
+	switch name {
+	case instancechannelproxy.FieldUpdatedBy:
+		m.ClearUpdatedBy()
+		return nil
+	}
+	return fmt.Errorf("unknown InstanceChannelProxy nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *InstanceChannelProxyMutation) ResetField(name string) error {
+	switch name {
+	case instancechannelproxy.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case instancechannelproxy.FieldUpdatedAt:
+		m.ResetUpdatedAt()
+		return nil
+	case instancechannelproxy.FieldInstanceID:
+		m.ResetInstanceID()
+		return nil
+	case instancechannelproxy.FieldChannelID:
+		m.ResetChannelID()
+		return nil
+	case instancechannelproxy.FieldProxy:
+		m.ResetProxy()
+		return nil
+	case instancechannelproxy.FieldVersion:
+		m.ResetVersion()
+		return nil
+	case instancechannelproxy.FieldUpdatedBy:
+		m.ResetUpdatedBy()
+		return nil
+	}
+	return fmt.Errorf("unknown InstanceChannelProxy field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *InstanceChannelProxyMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *InstanceChannelProxyMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *InstanceChannelProxyMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *InstanceChannelProxyMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *InstanceChannelProxyMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *InstanceChannelProxyMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *InstanceChannelProxyMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown InstanceChannelProxy unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *InstanceChannelProxyMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown InstanceChannelProxy edge %s", name)
 }
 
 // InvitationMutation represents an operation that mutates the Invitation nodes in the graph.
@@ -21257,6 +22003,7 @@ type RequestMutation struct {
 	response_chunks                   *[]objects.JSONRawMessage
 	appendresponse_chunks             []objects.JSONRawMessage
 	external_id                       *string
+	write_behind_key                  *string
 	status                            *request.Status
 	stream                            *bool
 	client_ip                         *string
@@ -22322,6 +23069,55 @@ func (m *RequestMutation) ResetExternalID() {
 	delete(m.clearedFields, request.FieldExternalID)
 }
 
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (m *RequestMutation) SetWriteBehindKey(s string) {
+	m.write_behind_key = &s
+}
+
+// WriteBehindKey returns the value of the "write_behind_key" field in the mutation.
+func (m *RequestMutation) WriteBehindKey() (r string, exists bool) {
+	v := m.write_behind_key
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldWriteBehindKey returns the old "write_behind_key" field's value of the Request entity.
+// If the Request object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestMutation) OldWriteBehindKey(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldWriteBehindKey is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldWriteBehindKey requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldWriteBehindKey: %w", err)
+	}
+	return oldValue.WriteBehindKey, nil
+}
+
+// ClearWriteBehindKey clears the value of the "write_behind_key" field.
+func (m *RequestMutation) ClearWriteBehindKey() {
+	m.write_behind_key = nil
+	m.clearedFields[request.FieldWriteBehindKey] = struct{}{}
+}
+
+// WriteBehindKeyCleared returns if the "write_behind_key" field was cleared in this mutation.
+func (m *RequestMutation) WriteBehindKeyCleared() bool {
+	_, ok := m.clearedFields[request.FieldWriteBehindKey]
+	return ok
+}
+
+// ResetWriteBehindKey resets all changes to the "write_behind_key" field.
+func (m *RequestMutation) ResetWriteBehindKey() {
+	m.write_behind_key = nil
+	delete(m.clearedFields, request.FieldWriteBehindKey)
+}
+
 // SetStatus sets the "status" field.
 func (m *RequestMutation) SetStatus(r request.Status) {
 	m.status = &r
@@ -23211,7 +24007,7 @@ func (m *RequestMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *RequestMutation) Fields() []string {
-	fields := make([]string, 0, 30)
+	fields := make([]string, 0, 31)
 	if m.created_at != nil {
 		fields = append(fields, request.FieldCreatedAt)
 	}
@@ -23268,6 +24064,9 @@ func (m *RequestMutation) Fields() []string {
 	}
 	if m.external_id != nil {
 		fields = append(fields, request.FieldExternalID)
+	}
+	if m.write_behind_key != nil {
+		fields = append(fields, request.FieldWriteBehindKey)
 	}
 	if m.status != nil {
 		fields = append(fields, request.FieldStatus)
@@ -23348,6 +24147,8 @@ func (m *RequestMutation) Field(name string) (ent.Value, bool) {
 		return m.ChannelID()
 	case request.FieldExternalID:
 		return m.ExternalID()
+	case request.FieldWriteBehindKey:
+		return m.WriteBehindKey()
 	case request.FieldStatus:
 		return m.Status()
 	case request.FieldStream:
@@ -23417,6 +24218,8 @@ func (m *RequestMutation) OldField(ctx context.Context, name string) (ent.Value,
 		return m.OldChannelID(ctx)
 	case request.FieldExternalID:
 		return m.OldExternalID(ctx)
+	case request.FieldWriteBehindKey:
+		return m.OldWriteBehindKey(ctx)
 	case request.FieldStatus:
 		return m.OldStatus(ctx)
 	case request.FieldStream:
@@ -23580,6 +24383,13 @@ func (m *RequestMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetExternalID(v)
+		return nil
+	case request.FieldWriteBehindKey:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetWriteBehindKey(v)
 		return nil
 	case request.FieldStatus:
 		v, ok := value.(request.Status)
@@ -23784,6 +24594,9 @@ func (m *RequestMutation) ClearedFields() []string {
 	if m.FieldCleared(request.FieldExternalID) {
 		fields = append(fields, request.FieldExternalID)
 	}
+	if m.FieldCleared(request.FieldWriteBehindKey) {
+		fields = append(fields, request.FieldWriteBehindKey)
+	}
 	if m.FieldCleared(request.FieldMetricsLatencyMs) {
 		fields = append(fields, request.FieldMetricsLatencyMs)
 	}
@@ -23848,6 +24661,9 @@ func (m *RequestMutation) ClearField(name string) error {
 		return nil
 	case request.FieldExternalID:
 		m.ClearExternalID()
+		return nil
+	case request.FieldWriteBehindKey:
+		m.ClearWriteBehindKey()
 		return nil
 	case request.FieldMetricsLatencyMs:
 		m.ClearMetricsLatencyMs()
@@ -23931,6 +24747,9 @@ func (m *RequestMutation) ResetField(name string) error {
 		return nil
 	case request.FieldExternalID:
 		m.ResetExternalID()
+		return nil
+	case request.FieldWriteBehindKey:
+		m.ResetWriteBehindKey()
 		return nil
 	case request.FieldStatus:
 		m.ResetStatus()
@@ -25536,6 +26355,7 @@ type RequestExecutionMutation struct {
 	channel_api_key_index             *int
 	addchannel_api_key_index          *int
 	external_id                       *string
+	write_behind_key                  *string
 	model_id                          *string
 	upstream_model_id                 *string
 	format                            *string
@@ -26057,6 +26877,55 @@ func (m *RequestExecutionMutation) ExternalIDCleared() bool {
 func (m *RequestExecutionMutation) ResetExternalID() {
 	m.external_id = nil
 	delete(m.clearedFields, requestexecution.FieldExternalID)
+}
+
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (m *RequestExecutionMutation) SetWriteBehindKey(s string) {
+	m.write_behind_key = &s
+}
+
+// WriteBehindKey returns the value of the "write_behind_key" field in the mutation.
+func (m *RequestExecutionMutation) WriteBehindKey() (r string, exists bool) {
+	v := m.write_behind_key
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldWriteBehindKey returns the old "write_behind_key" field's value of the RequestExecution entity.
+// If the RequestExecution object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestExecutionMutation) OldWriteBehindKey(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldWriteBehindKey is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldWriteBehindKey requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldWriteBehindKey: %w", err)
+	}
+	return oldValue.WriteBehindKey, nil
+}
+
+// ClearWriteBehindKey clears the value of the "write_behind_key" field.
+func (m *RequestExecutionMutation) ClearWriteBehindKey() {
+	m.write_behind_key = nil
+	m.clearedFields[requestexecution.FieldWriteBehindKey] = struct{}{}
+}
+
+// WriteBehindKeyCleared returns if the "write_behind_key" field was cleared in this mutation.
+func (m *RequestExecutionMutation) WriteBehindKeyCleared() bool {
+	_, ok := m.clearedFields[requestexecution.FieldWriteBehindKey]
+	return ok
+}
+
+// ResetWriteBehindKey resets all changes to the "write_behind_key" field.
+func (m *RequestExecutionMutation) ResetWriteBehindKey() {
+	m.write_behind_key = nil
+	delete(m.clearedFields, requestexecution.FieldWriteBehindKey)
 }
 
 // SetModelID sets the "model_id" field.
@@ -27280,7 +28149,7 @@ func (m *RequestExecutionMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *RequestExecutionMutation) Fields() []string {
-	fields := make([]string, 0, 28)
+	fields := make([]string, 0, 29)
 	if m.created_at != nil {
 		fields = append(fields, requestexecution.FieldCreatedAt)
 	}
@@ -27304,6 +28173,9 @@ func (m *RequestExecutionMutation) Fields() []string {
 	}
 	if m.external_id != nil {
 		fields = append(fields, requestexecution.FieldExternalID)
+	}
+	if m.write_behind_key != nil {
+		fields = append(fields, requestexecution.FieldWriteBehindKey)
 	}
 	if m.model_id != nil {
 		fields = append(fields, requestexecution.FieldModelID)
@@ -27389,6 +28261,8 @@ func (m *RequestExecutionMutation) Field(name string) (ent.Value, bool) {
 		return m.DataStorageID()
 	case requestexecution.FieldExternalID:
 		return m.ExternalID()
+	case requestexecution.FieldWriteBehindKey:
+		return m.WriteBehindKey()
 	case requestexecution.FieldModelID:
 		return m.ModelID()
 	case requestexecution.FieldUpstreamModelID:
@@ -27454,6 +28328,8 @@ func (m *RequestExecutionMutation) OldField(ctx context.Context, name string) (e
 		return m.OldDataStorageID(ctx)
 	case requestexecution.FieldExternalID:
 		return m.OldExternalID(ctx)
+	case requestexecution.FieldWriteBehindKey:
+		return m.OldWriteBehindKey(ctx)
 	case requestexecution.FieldModelID:
 		return m.OldModelID(ctx)
 	case requestexecution.FieldUpstreamModelID:
@@ -27558,6 +28434,13 @@ func (m *RequestExecutionMutation) SetField(name string, value ent.Value) error 
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetExternalID(v)
+		return nil
+	case requestexecution.FieldWriteBehindKey:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetWriteBehindKey(v)
 		return nil
 	case requestexecution.FieldModelID:
 		v, ok := value.(string)
@@ -27816,6 +28699,9 @@ func (m *RequestExecutionMutation) ClearedFields() []string {
 	if m.FieldCleared(requestexecution.FieldExternalID) {
 		fields = append(fields, requestexecution.FieldExternalID)
 	}
+	if m.FieldCleared(requestexecution.FieldWriteBehindKey) {
+		fields = append(fields, requestexecution.FieldWriteBehindKey)
+	}
 	if m.FieldCleared(requestexecution.FieldUpstreamModelID) {
 		fields = append(fields, requestexecution.FieldUpstreamModelID)
 	}
@@ -27880,6 +28766,9 @@ func (m *RequestExecutionMutation) ClearField(name string) error {
 		return nil
 	case requestexecution.FieldExternalID:
 		m.ClearExternalID()
+		return nil
+	case requestexecution.FieldWriteBehindKey:
+		m.ClearWriteBehindKey()
 		return nil
 	case requestexecution.FieldUpstreamModelID:
 		m.ClearUpstreamModelID()
@@ -27951,6 +28840,9 @@ func (m *RequestExecutionMutation) ResetField(name string) error {
 		return nil
 	case requestexecution.FieldExternalID:
 		m.ResetExternalID()
+		return nil
+	case requestexecution.FieldWriteBehindKey:
+		m.ResetWriteBehindKey()
 		return nil
 	case requestexecution.FieldModelID:
 		m.ResetModelID()
@@ -29118,6 +30010,563 @@ func (m *RoleMutation) ResetEdge(name string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown Role edge %s", name)
+}
+
+// SchedulerLeaseMutation represents an operation that mutates the SchedulerLease nodes in the graph.
+type SchedulerLeaseMutation struct {
+	config
+	op             Op
+	typ            string
+	id             *int
+	name           *string
+	owner          *string
+	epoch          *int64
+	addepoch       *int64
+	lease_until    *int64
+	addlease_until *int64
+	clearedFields  map[string]struct{}
+	done           bool
+	oldValue       func(context.Context) (*SchedulerLease, error)
+	predicates     []predicate.SchedulerLease
+}
+
+var _ ent.Mutation = (*SchedulerLeaseMutation)(nil)
+
+// schedulerleaseOption allows management of the mutation configuration using functional options.
+type schedulerleaseOption func(*SchedulerLeaseMutation)
+
+// newSchedulerLeaseMutation creates new mutation for the SchedulerLease entity.
+func newSchedulerLeaseMutation(c config, op Op, opts ...schedulerleaseOption) *SchedulerLeaseMutation {
+	m := &SchedulerLeaseMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeSchedulerLease,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withSchedulerLeaseID sets the ID field of the mutation.
+func withSchedulerLeaseID(id int) schedulerleaseOption {
+	return func(m *SchedulerLeaseMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *SchedulerLease
+		)
+		m.oldValue = func(ctx context.Context) (*SchedulerLease, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().SchedulerLease.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withSchedulerLease sets the old SchedulerLease of the mutation.
+func withSchedulerLease(node *SchedulerLease) schedulerleaseOption {
+	return func(m *SchedulerLeaseMutation) {
+		m.oldValue = func(context.Context) (*SchedulerLease, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m SchedulerLeaseMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m SchedulerLeaseMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *SchedulerLeaseMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *SchedulerLeaseMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().SchedulerLease.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetName sets the "name" field.
+func (m *SchedulerLeaseMutation) SetName(s string) {
+	m.name = &s
+}
+
+// Name returns the value of the "name" field in the mutation.
+func (m *SchedulerLeaseMutation) Name() (r string, exists bool) {
+	v := m.name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldName returns the old "name" field's value of the SchedulerLease entity.
+// If the SchedulerLease object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SchedulerLeaseMutation) OldName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldName: %w", err)
+	}
+	return oldValue.Name, nil
+}
+
+// ResetName resets all changes to the "name" field.
+func (m *SchedulerLeaseMutation) ResetName() {
+	m.name = nil
+}
+
+// SetOwner sets the "owner" field.
+func (m *SchedulerLeaseMutation) SetOwner(s string) {
+	m.owner = &s
+}
+
+// Owner returns the value of the "owner" field in the mutation.
+func (m *SchedulerLeaseMutation) Owner() (r string, exists bool) {
+	v := m.owner
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOwner returns the old "owner" field's value of the SchedulerLease entity.
+// If the SchedulerLease object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SchedulerLeaseMutation) OldOwner(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOwner is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOwner requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOwner: %w", err)
+	}
+	return oldValue.Owner, nil
+}
+
+// ResetOwner resets all changes to the "owner" field.
+func (m *SchedulerLeaseMutation) ResetOwner() {
+	m.owner = nil
+}
+
+// SetEpoch sets the "epoch" field.
+func (m *SchedulerLeaseMutation) SetEpoch(i int64) {
+	m.epoch = &i
+	m.addepoch = nil
+}
+
+// Epoch returns the value of the "epoch" field in the mutation.
+func (m *SchedulerLeaseMutation) Epoch() (r int64, exists bool) {
+	v := m.epoch
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEpoch returns the old "epoch" field's value of the SchedulerLease entity.
+// If the SchedulerLease object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SchedulerLeaseMutation) OldEpoch(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEpoch is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEpoch requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEpoch: %w", err)
+	}
+	return oldValue.Epoch, nil
+}
+
+// AddEpoch adds i to the "epoch" field.
+func (m *SchedulerLeaseMutation) AddEpoch(i int64) {
+	if m.addepoch != nil {
+		*m.addepoch += i
+	} else {
+		m.addepoch = &i
+	}
+}
+
+// AddedEpoch returns the value that was added to the "epoch" field in this mutation.
+func (m *SchedulerLeaseMutation) AddedEpoch() (r int64, exists bool) {
+	v := m.addepoch
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetEpoch resets all changes to the "epoch" field.
+func (m *SchedulerLeaseMutation) ResetEpoch() {
+	m.epoch = nil
+	m.addepoch = nil
+}
+
+// SetLeaseUntil sets the "lease_until" field.
+func (m *SchedulerLeaseMutation) SetLeaseUntil(i int64) {
+	m.lease_until = &i
+	m.addlease_until = nil
+}
+
+// LeaseUntil returns the value of the "lease_until" field in the mutation.
+func (m *SchedulerLeaseMutation) LeaseUntil() (r int64, exists bool) {
+	v := m.lease_until
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLeaseUntil returns the old "lease_until" field's value of the SchedulerLease entity.
+// If the SchedulerLease object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SchedulerLeaseMutation) OldLeaseUntil(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLeaseUntil is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLeaseUntil requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLeaseUntil: %w", err)
+	}
+	return oldValue.LeaseUntil, nil
+}
+
+// AddLeaseUntil adds i to the "lease_until" field.
+func (m *SchedulerLeaseMutation) AddLeaseUntil(i int64) {
+	if m.addlease_until != nil {
+		*m.addlease_until += i
+	} else {
+		m.addlease_until = &i
+	}
+}
+
+// AddedLeaseUntil returns the value that was added to the "lease_until" field in this mutation.
+func (m *SchedulerLeaseMutation) AddedLeaseUntil() (r int64, exists bool) {
+	v := m.addlease_until
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetLeaseUntil resets all changes to the "lease_until" field.
+func (m *SchedulerLeaseMutation) ResetLeaseUntil() {
+	m.lease_until = nil
+	m.addlease_until = nil
+}
+
+// Where appends a list predicates to the SchedulerLeaseMutation builder.
+func (m *SchedulerLeaseMutation) Where(ps ...predicate.SchedulerLease) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the SchedulerLeaseMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *SchedulerLeaseMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.SchedulerLease, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *SchedulerLeaseMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *SchedulerLeaseMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (SchedulerLease).
+func (m *SchedulerLeaseMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *SchedulerLeaseMutation) Fields() []string {
+	fields := make([]string, 0, 4)
+	if m.name != nil {
+		fields = append(fields, schedulerlease.FieldName)
+	}
+	if m.owner != nil {
+		fields = append(fields, schedulerlease.FieldOwner)
+	}
+	if m.epoch != nil {
+		fields = append(fields, schedulerlease.FieldEpoch)
+	}
+	if m.lease_until != nil {
+		fields = append(fields, schedulerlease.FieldLeaseUntil)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *SchedulerLeaseMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case schedulerlease.FieldName:
+		return m.Name()
+	case schedulerlease.FieldOwner:
+		return m.Owner()
+	case schedulerlease.FieldEpoch:
+		return m.Epoch()
+	case schedulerlease.FieldLeaseUntil:
+		return m.LeaseUntil()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *SchedulerLeaseMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case schedulerlease.FieldName:
+		return m.OldName(ctx)
+	case schedulerlease.FieldOwner:
+		return m.OldOwner(ctx)
+	case schedulerlease.FieldEpoch:
+		return m.OldEpoch(ctx)
+	case schedulerlease.FieldLeaseUntil:
+		return m.OldLeaseUntil(ctx)
+	}
+	return nil, fmt.Errorf("unknown SchedulerLease field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *SchedulerLeaseMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case schedulerlease.FieldName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetName(v)
+		return nil
+	case schedulerlease.FieldOwner:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOwner(v)
+		return nil
+	case schedulerlease.FieldEpoch:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEpoch(v)
+		return nil
+	case schedulerlease.FieldLeaseUntil:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLeaseUntil(v)
+		return nil
+	}
+	return fmt.Errorf("unknown SchedulerLease field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *SchedulerLeaseMutation) AddedFields() []string {
+	var fields []string
+	if m.addepoch != nil {
+		fields = append(fields, schedulerlease.FieldEpoch)
+	}
+	if m.addlease_until != nil {
+		fields = append(fields, schedulerlease.FieldLeaseUntil)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *SchedulerLeaseMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case schedulerlease.FieldEpoch:
+		return m.AddedEpoch()
+	case schedulerlease.FieldLeaseUntil:
+		return m.AddedLeaseUntil()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *SchedulerLeaseMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case schedulerlease.FieldEpoch:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddEpoch(v)
+		return nil
+	case schedulerlease.FieldLeaseUntil:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddLeaseUntil(v)
+		return nil
+	}
+	return fmt.Errorf("unknown SchedulerLease numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *SchedulerLeaseMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *SchedulerLeaseMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *SchedulerLeaseMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown SchedulerLease nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *SchedulerLeaseMutation) ResetField(name string) error {
+	switch name {
+	case schedulerlease.FieldName:
+		m.ResetName()
+		return nil
+	case schedulerlease.FieldOwner:
+		m.ResetOwner()
+		return nil
+	case schedulerlease.FieldEpoch:
+		m.ResetEpoch()
+		return nil
+	case schedulerlease.FieldLeaseUntil:
+		m.ResetLeaseUntil()
+		return nil
+	}
+	return fmt.Errorf("unknown SchedulerLease field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *SchedulerLeaseMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *SchedulerLeaseMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *SchedulerLeaseMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *SchedulerLeaseMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *SchedulerLeaseMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *SchedulerLeaseMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *SchedulerLeaseMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown SchedulerLease unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *SchedulerLeaseMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown SchedulerLease edge %s", name)
 }
 
 // SystemMutation represents an operation that mutates the System nodes in the graph.
@@ -31250,6 +32699,7 @@ type UsageLogMutation struct {
 	id                                       *int
 	created_at                               *time.Time
 	updated_at                               *time.Time
+	write_behind_key                         *string
 	api_key_id                               *int
 	addapi_key_id                            *int
 	model_id                                 *string
@@ -31500,6 +32950,55 @@ func (m *UsageLogMutation) OldRequestID(ctx context.Context) (v int, err error) 
 // ResetRequestID resets all changes to the "request_id" field.
 func (m *UsageLogMutation) ResetRequestID() {
 	m.request = nil
+}
+
+// SetWriteBehindKey sets the "write_behind_key" field.
+func (m *UsageLogMutation) SetWriteBehindKey(s string) {
+	m.write_behind_key = &s
+}
+
+// WriteBehindKey returns the value of the "write_behind_key" field in the mutation.
+func (m *UsageLogMutation) WriteBehindKey() (r string, exists bool) {
+	v := m.write_behind_key
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldWriteBehindKey returns the old "write_behind_key" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldWriteBehindKey(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldWriteBehindKey is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldWriteBehindKey requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldWriteBehindKey: %w", err)
+	}
+	return oldValue.WriteBehindKey, nil
+}
+
+// ClearWriteBehindKey clears the value of the "write_behind_key" field.
+func (m *UsageLogMutation) ClearWriteBehindKey() {
+	m.write_behind_key = nil
+	m.clearedFields[usagelog.FieldWriteBehindKey] = struct{}{}
+}
+
+// WriteBehindKeyCleared returns if the "write_behind_key" field was cleared in this mutation.
+func (m *UsageLogMutation) WriteBehindKeyCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldWriteBehindKey]
+	return ok
+}
+
+// ResetWriteBehindKey resets all changes to the "write_behind_key" field.
+func (m *UsageLogMutation) ResetWriteBehindKey() {
+	m.write_behind_key = nil
+	delete(m.clearedFields, usagelog.FieldWriteBehindKey)
 }
 
 // SetAPIKeyID sets the "api_key_id" field.
@@ -32862,7 +34361,7 @@ func (m *UsageLogMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UsageLogMutation) Fields() []string {
-	fields := make([]string, 0, 24)
+	fields := make([]string, 0, 25)
 	if m.created_at != nil {
 		fields = append(fields, usagelog.FieldCreatedAt)
 	}
@@ -32871,6 +34370,9 @@ func (m *UsageLogMutation) Fields() []string {
 	}
 	if m.request != nil {
 		fields = append(fields, usagelog.FieldRequestID)
+	}
+	if m.write_behind_key != nil {
+		fields = append(fields, usagelog.FieldWriteBehindKey)
 	}
 	if m.api_key_id != nil {
 		fields = append(fields, usagelog.FieldAPIKeyID)
@@ -32949,6 +34451,8 @@ func (m *UsageLogMutation) Field(name string) (ent.Value, bool) {
 		return m.UpdatedAt()
 	case usagelog.FieldRequestID:
 		return m.RequestID()
+	case usagelog.FieldWriteBehindKey:
+		return m.WriteBehindKey()
 	case usagelog.FieldAPIKeyID:
 		return m.APIKeyID()
 	case usagelog.FieldProjectID:
@@ -33006,6 +34510,8 @@ func (m *UsageLogMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldUpdatedAt(ctx)
 	case usagelog.FieldRequestID:
 		return m.OldRequestID(ctx)
+	case usagelog.FieldWriteBehindKey:
+		return m.OldWriteBehindKey(ctx)
 	case usagelog.FieldAPIKeyID:
 		return m.OldAPIKeyID(ctx)
 	case usagelog.FieldProjectID:
@@ -33077,6 +34583,13 @@ func (m *UsageLogMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetRequestID(v)
+		return nil
+	case usagelog.FieldWriteBehindKey:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetWriteBehindKey(v)
 		return nil
 	case usagelog.FieldAPIKeyID:
 		v, ok := value.(int)
@@ -33426,6 +34939,9 @@ func (m *UsageLogMutation) AddField(name string, value ent.Value) error {
 // mutation.
 func (m *UsageLogMutation) ClearedFields() []string {
 	var fields []string
+	if m.FieldCleared(usagelog.FieldWriteBehindKey) {
+		fields = append(fields, usagelog.FieldWriteBehindKey)
+	}
 	if m.FieldCleared(usagelog.FieldAPIKeyID) {
 		fields = append(fields, usagelog.FieldAPIKeyID)
 	}
@@ -33482,6 +34998,9 @@ func (m *UsageLogMutation) FieldCleared(name string) bool {
 // error if the field is not defined in the schema.
 func (m *UsageLogMutation) ClearField(name string) error {
 	switch name {
+	case usagelog.FieldWriteBehindKey:
+		m.ClearWriteBehindKey()
+		return nil
 	case usagelog.FieldAPIKeyID:
 		m.ClearAPIKeyID()
 		return nil
@@ -33540,6 +35059,9 @@ func (m *UsageLogMutation) ResetField(name string) error {
 		return nil
 	case usagelog.FieldRequestID:
 		m.ResetRequestID()
+		return nil
+	case usagelog.FieldWriteBehindKey:
+		m.ResetWriteBehindKey()
 		return nil
 	case usagelog.FieldAPIKeyID:
 		m.ResetAPIKeyID()
