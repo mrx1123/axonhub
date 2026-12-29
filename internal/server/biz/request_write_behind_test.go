@@ -19,11 +19,13 @@ import (
 
 	"github.com/looplj/axonhub/internal/authz"
 	"github.com/looplj/axonhub/internal/ent"
+	"github.com/looplj/axonhub/internal/ent/datastorage"
 	"github.com/looplj/axonhub/internal/ent/enttest"
 	"github.com/looplj/axonhub/internal/ent/project"
 	"github.com/looplj/axonhub/internal/ent/request"
 	"github.com/looplj/axonhub/internal/ent/requestexecution"
 	"github.com/looplj/axonhub/internal/ent/usagelog"
+	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/pkg/xcache"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
@@ -171,6 +173,49 @@ func TestRequestWriteBehind_FinalizesRequestExecutionAndUsage(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return countSpoolFiles(dir) == 0
 	}, 2*time.Second, 10*time.Millisecond)
+}
+
+func TestRequestWriteBehind_FinalizeWithDataStorage(t *testing.T) {
+	dir := t.TempDir()
+	svc, client, ctx := setupWriteBehindRequestService(t, dir, WriteBehindConfig{})
+
+	ds, err := client.DataStorage.Create().
+		SetName("write-behind-storage").
+		SetDescription("test").
+		SetPrimary(true).
+		SetType(datastorage.TypeDatabase).
+		SetSettings(&objects.DataStorageSettings{}).
+		SetStatus(datastorage.StatusActive).
+		Save(ctx)
+	require.NoError(t, err)
+
+	proj, err := client.Project.Create().
+		SetName(fmt.Sprintf("write-behind-storage-%d", time.Now().UnixNano())).
+		SetStatus(project.StatusActive).
+		Save(ctx)
+	require.NoError(t, err)
+	req, err := client.Request.Create().
+		SetProjectID(proj.ID).
+		SetModelID("model").
+		SetRequestBody([]byte(`{"model":"model"}`)).
+		SetStatus(request.StatusProcessing).
+		SetDataStorageID(ds.ID).
+		Save(ctx)
+	require.NoError(t, err)
+	svc.AssignRequestChannel(ctx, req, 7)
+
+	// Leave the data storage cache cold so the worker's context-based lookup
+	// triggers the background cache refresh.
+	startWriteBehindForTest(t, svc)
+
+	require.NoError(t, svc.UpdateRequestFinalized(
+		ctx, req, request.StatusCompleted, "ext-req", map[string]any{"ok": true}, nil, nil,
+	))
+
+	require.Eventually(t, func() bool {
+		return client.Request.GetX(ctx, req.ID).Status == request.StatusCompleted &&
+			countSpoolFiles(dir) == 0
+	}, 3*time.Second, 10*time.Millisecond)
 }
 
 func TestRequestWriteBehind_RecoversProcessingSpool(t *testing.T) {

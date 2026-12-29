@@ -423,6 +423,33 @@ func TestDataStorageService_GetDataStorageByID(t *testing.T) {
 	})
 }
 
+func TestDataStorageService_GetDataStorageByID_BackgroundContext(t *testing.T) {
+	client, service, ctx := setupDataStorageTest(t)
+	defer client.Close()
+
+	testDS := createTestDataStorage(t, client, ctx, "test-storage", false, datastorage.TypeDatabase)
+	cacheKey := fmt.Sprintf("datastorage:%d", testDS.ID)
+	service.cacheDataStorage(ctx, testDS)
+	require.NoError(t, service.Cache.Delete(ctx, cacheKey))
+
+	// Change the row so the background refresh has an observable effect.
+	_, err := client.DataStorage.UpdateOneID(testDS.ID).SetName("refreshed-from-background").Save(ctx)
+	require.NoError(t, err)
+
+	// Background callers, such as write-behind workers, do not carry an ent
+	// client in their context; the cached loader must still resolve the client.
+	backgroundCtx := authz.WithTestBypass(context.Background())
+
+	ds, err := service.GetDataStorageByID(backgroundCtx, testDS.ID)
+	require.NoError(t, err)
+	require.Equal(t, testDS.ID, ds.ID)
+
+	require.Eventually(t, func() bool {
+		cached, err := service.Cache.Get(backgroundCtx, cacheKey)
+		return err == nil && cached.Name == "refreshed-from-background"
+	}, time.Second, 10*time.Millisecond)
+}
+
 func TestDataStorageService_GetDataStorageByID_WithRedis(t *testing.T) {
 	client, service, ctx, mr := setupDataStorageTestWithRedis(t)
 	defer client.Close()
