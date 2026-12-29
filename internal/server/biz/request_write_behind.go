@@ -1095,6 +1095,9 @@ func (s *RequestService) processWriteBehindTask(ctx context.Context, task *write
 		taskCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		client := s.entFromContext(taskCtx)
+		// The worker starts from a background context. Attach the resolved ent
+		// client so task helpers that read it from context never see nil.
+		taskCtx = ent.NewContext(taskCtx, client)
 
 		switch task.Kind {
 		case writeBehindKindStartRequest:

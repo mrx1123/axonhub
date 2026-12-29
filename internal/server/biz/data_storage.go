@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -312,7 +313,7 @@ func (s *DataStorageService) GetDataStorageByID(ctx context.Context, id int) (*e
 	cacheKey := fmt.Sprintf("datastorage:%d", id)
 
 	return s.getCachedDataStorage(ctx, cacheKey, func(loadCtx context.Context) (*ent.DataStorage, error) {
-		ds, err := ent.FromContext(loadCtx).DataStorage.Get(loadCtx, id)
+		ds, err := s.entFromContext(loadCtx).DataStorage.Get(loadCtx, id)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get data storage by ID %d: %w", id, err)
 		}
@@ -324,7 +325,7 @@ func (s *DataStorageService) GetDataStorageByID(ctx context.Context, id int) (*e
 // GetPrimaryDataStorage returns the primary data storage.
 func (s *DataStorageService) GetPrimaryDataStorage(ctx context.Context) (*ent.DataStorage, error) {
 	return s.getCachedDataStorage(ctx, "datastorage:primary", func(loadCtx context.Context) (*ent.DataStorage, error) {
-		ds, err := ent.FromContext(loadCtx).DataStorage.Query().
+		ds, err := s.entFromContext(loadCtx).DataStorage.Query().
 			Where(datastorage.Primary(true)).
 			First(loadCtx)
 		if err != nil {
@@ -417,9 +418,25 @@ func (s *DataStorageService) forgetStaleDataStorage(cacheKey string) {
 }
 
 func (s *DataStorageService) refreshDataStorageAsync(ctx context.Context, cacheKey string, load func(context.Context) (*ent.DataStorage, error)) {
-	s.refreshSF.DoChan(cacheKey, func() (any, error) {
+	client := s.entFromContext(ctx)
+
+	s.refreshSF.DoChan(cacheKey, func() (result any, err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Error(ctx, "data storage cache background refresh panicked",
+					log.String("cache_key", cacheKey),
+					log.Any("panic", r),
+					log.String("stack", string(debug.Stack())),
+				)
+				result, err = nil, nil
+			}
+		}()
+
 		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
+		// Background callers (for example write-behind workers) may not carry an
+		// ent client in their context; the cached loaders still need one.
+		refreshCtx = ent.NewContext(refreshCtx, client)
 
 		ds, err := load(refreshCtx)
 		if err != nil {
